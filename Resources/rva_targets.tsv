@@ -1,0 +1,14 @@
+# 원본: operator_analysis/moonshot_graphify/rva_map.tsv (GameAssembly.dll SHA-256 2a70d115e2ebe0c43ea4e6411df648b543b3bb8f2a85945437bbff8e6da64da5)
+# GPUResidentDrawer 행만 MelonLoader/Il2CppAssemblies/MethodAddressToToken.db에서 읽었다(rva_map은 Assembly-CSharp만 다룬다). token 0은 대조하지 않는다는 뜻이다.
+token	rva	bodies_sharing_rva	method	use
+0x60010a2	0xa65350	1	GameManager.ApplyFoliageQuality	patch
+0x60010c7	0xa72340	1	GameManager.ToggleOcclusionCullingGPURD	call
+0x6001a72	0xb54c10	1	DirectionalLightResolution.SetShadowResolution	patch
+0x6001aad	0xb7f3e0	1	OnDemandShadowMapUpdate.SetVideoShadowQuality	patch
+0x6001b5c	0xb72880	1	CameraSettings.SetMaxLod	patch
+0x6001bf6	0xb882a0	1	TerrainQualitySwitch.SetTerrainQuality	patch
+0x6003503	0xe06880	1	PlayMenu.ApplyShadowQuality	patch
+0x0	0x4476bb0	1	GPUResidentDrawer.Reinitialize	call
+0x0	0x43cf970	1	VolumeManager.get_instance	call
+0x0	0x45ee490	1	HDCamera.GetOrCreate	call
+0x0	0x45f91a0	1	HDCamera.get_volumeStack	call

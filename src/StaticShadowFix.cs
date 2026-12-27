@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using Il2Cpp;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using UnityEngine;
+using UnityEngine.Playables;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using UObject = UnityEngine.Object;
+
+namespace OperatorPerfFix;
+
+/// <summary>
+/// 정적 표시가 빠진 환경 메시를 정적 그림자 캐스터로 바꾼다. 여러 프레임에 나눠 처리한다.
+/// 제외 대상 수집 -> 렌더러 분류 -> 움직임 관찰 -> 적용 순서다.
+/// </summary>
+internal static class StaticShadowFix
+{
+    private enum Phase { Idle, Scripts, Classify, Probe, Apply, Restore }
+
+    private readonly record struct Candidate(MeshRenderer Renderer, Transform Transform, Vector3 Position, Quaternion Rotation);
+
+    // 이 이름이 클래스나 부모 클래스 이름에 들어 있으면 그 물체와 자식 전체를 제외한다.
+    private static readonly string[] MovingScripts =
+    {
+        "NetworkBehaviour", "NetworkIdentity", "Door", "Vehicle", "Elevator", "Helicopter", "Rotor", "Drone",
+        "Destruct", "Breakable", "Shootable", "GlassRound", "Interactable", "Weapon", "Attachment", "Ragdoll", "Player", "Bot",
+        "Rotat", "Spin", "Swing", "Mover", "Moving", "Movement", "Float", "Buoy", "Boat", "Rhib", "Train", "Tween", "Cinemachine", "Rope", "Physics",
+    };
+
+    private static readonly Dictionary<IntPtr, string> Blocked = new();       // Transform 네이티브 포인터 -> 제외 이유
+    private static readonly Dictionary<IntPtr, string?> Verdicts = new();     // null이면 정적으로 봐도 된다
+    private static readonly Dictionary<IntPtr, string?> ClassReasons = new(); // IL2CPP 클래스 -> 제외 이유
+    private static readonly Dictionary<string, int> Skipped = new();
+    private static readonly List<Candidate> Candidates = new();
+    private static readonly List<MeshRenderer> Changed = new();
+    private static readonly List<IntPtr> Chain = new();
+    private static readonly Stopwatch Clock = new();
+
+    private static Phase _phase;
+    private static Il2CppReferenceArray<UObject>? _items;
+    private static int _index, _moved, _dynamicSeen, _applied;
+    private static float _probeUntil;
+    private static string[] _extraKeywords = Array.Empty<string>();
+
+    /// <summary>오버레이와 CSV에 쓰는 짧은 상태 코드.</summary>
+    internal static string Status { get; private set; } = "wait";
+
+    internal static void Begin()
+    {
+        Stop();
+        // 이미 없어진 렌더러를 버린다. 살아 있는 것은 핫픽스를 끌 때 되돌려야 하므로 남긴다.
+        Changed.RemoveAll(r => r.m_CachedPtr == IntPtr.Zero);
+        if (!Config.FixStaticShadowCasters.Value) { Status = "off"; return; }
+        if (!SceneSelected()) { Status = "scene-skip"; return; }
+
+        _extraKeywords = List(Config.StaticFixExtraExclusions.Value);
+        Block<Rigidbody>();
+        Block<Animator>();
+        Block<Animation>();
+        Block<CharacterController>();
+        Block<PlayableDirector>();
+        Block<Camera>();
+        Start(Phase.Scripts, Find.Raw<MonoBehaviour>());
+        Status = "scanning";
+    }
+
+    internal static void Restore()
+    {
+        Stop();
+        if (Changed.Count == 0) { Status = "off"; return; }
+        Start(Phase.Restore, null);
+        Status = "restoring";
+    }
+
+    internal static void Update()
+    {
+        if (_phase == Phase.Idle) return;
+        if (!Log.Try("정적 그림자 보정", Step)) { Stop(); Status = "error"; }
+    }
+
+    private static void Step()
+    {
+        if (_phase == Phase.Probe)
+        {
+            if (Time.unscaledTime < _probeUntil) return;
+            Start(Phase.Apply, null);
+        }
+
+        int count = _phase switch { Phase.Apply => Candidates.Count, Phase.Restore => Changed.Count, _ => _items!.Length };
+        // 5fps에서 프레임당 2ms만 쓰면 몇 분이 걸리므로, 느린 프레임에서는 프레임 시간의 10%까지 쓴다.
+        double budget = Math.Max(Math.Clamp(Config.StaticFixBudgetMs.Value, 0.25f, 50f), Math.Min(Time.unscaledDeltaTime * 100.0, 50.0));
+        Clock.Restart();
+        while (_index < count)
+        {
+            int i = _index++;
+            switch (_phase)
+            {
+                case Phase.Scripts: InspectScript(i); break;
+                case Phase.Classify: Classify(i); break;
+                case Phase.Apply: Apply(Candidates[i]); break;
+                case Phase.Restore: SetStatic(Changed[i], false); break;
+            }
+            if ((i & 15) == 0 && Clock.Elapsed.TotalMilliseconds > budget) return;
+        }
+        Next();
+    }
+
+    private static void Next()
+    {
+        switch (_phase)
+        {
+            case Phase.Scripts:
+                Start(Phase.Classify, Find.Raw<MeshRenderer>());
+                break;
+            case Phase.Classify:
+                _probeUntil = Time.unscaledTime + Math.Clamp(Config.StaticFixProbeSeconds.Value, 0f, 60f);
+                Start(Phase.Probe, null);
+                Status = $"probing({Candidates.Count})";
+                break;
+            case Phase.Apply:
+                Report();
+                RequestShadowRefresh();
+                Status = $"fixed({_applied})";
+                Stop();
+                break;
+            case Phase.Restore:
+                Log.Info($"[정적 그림자] {Changed.Count}개를 원래대로 되돌렸다.");
+                Changed.Clear();
+                RequestShadowRefresh();
+                Status = "off";
+                Stop();
+                break;
+        }
+    }
+
+    private static void Start(Phase phase, Il2CppReferenceArray<UObject>? items)
+    {
+        _phase = phase;
+        _items = items;
+        _index = 0;
+    }
+
+    private static void Stop()
+    {
+        Start(Phase.Idle, null);
+        Blocked.Clear();
+        Verdicts.Clear();
+        Skipped.Clear();
+        Candidates.Clear();
+        ClassReasons.Clear();
+        _moved = _dynamicSeen = _applied = 0;
+    }
+
+    private static void InspectScript(int index)
+    {
+        // 스크립트는 수십만 개일 수 있어 클래스 포인터로 먼저 거르고, 제외 대상일 때만 래퍼를 만든다.
+        IntPtr obj = Find.Pointer(_items!, index);
+        if (obj == IntPtr.Zero) return;
+        IntPtr klass = IL2CPP.il2cpp_object_get_class(obj);
+        if (!ClassReasons.TryGetValue(klass, out var reason))
+            ClassReasons[klass] = reason = MatchClass(klass);
+        if (reason is null) return;
+        var script = new MonoBehaviour(obj);
+        if (script.m_CachedPtr != IntPtr.Zero) Blocked.TryAdd(script.transform.m_CachedPtr, reason);
+    }
+
+    private static string? MatchClass(IntPtr klass)
+    {
+        string? leaf = IL2CPP.il2cpp_class_get_name_(klass);
+        for (; klass != IntPtr.Zero; klass = IL2CPP.il2cpp_class_get_parent(klass))
+        {
+            string name = IL2CPP.il2cpp_class_get_name_(klass) ?? "";
+            if (name == nameof(MonoBehaviour)) return null;
+            // 내장 목록은 대소문자를 구분한다. 구분하지 않으면 Rope가 Property에도 걸린다.
+            if (MovingScripts.Any(k => name.Contains(k, StringComparison.Ordinal)) ||
+                _extraKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase))) return leaf;
+        }
+        return null;
+    }
+
+    private static void Classify(int index)
+    {
+        IntPtr obj = Find.Pointer(_items!, index);
+        if (obj == IntPtr.Zero) return;
+        var renderer = new MeshRenderer(obj);
+        if (renderer.m_CachedPtr == IntPtr.Zero || renderer.staticShadowCaster || renderer.shadowCastingMode == ShadowCastingMode.Off) return;
+        _dynamicSeen++;
+        var transform = renderer.transform;
+        if (Verdict(transform) is { } reason)
+        {
+            Skipped[reason] = Skipped.GetValueOrDefault(reason) + 1;
+            return;
+        }
+        Candidates.Add(new Candidate(renderer, transform, transform.position, transform.rotation));
+    }
+
+    /// <summary>자신이나 조상 중 하나라도 제외 대상이면 그 이유를 돌려준다. 형제끼리 결과를 공유한다.</summary>
+    private static string? Verdict(Transform start)
+    {
+        Chain.Clear();
+        string? reason = null;
+        for (Transform? t = start; t is not null;)
+        {
+            IntPtr key = t.m_CachedPtr;
+            if (Verdicts.TryGetValue(key, out reason)) break;
+            Chain.Add(key);
+            if (Blocked.TryGetValue(key, out reason)) break;
+            var parent = t.parent;
+            if (parent is null && t.gameObject.scene.name == "DontDestroyOnLoad") reason = "DontDestroyOnLoad";
+            t = parent;
+        }
+        foreach (var key in Chain) Verdicts[key] = reason;
+        return reason;
+    }
+
+    private static void Apply(Candidate c)
+    {
+        if (c.Renderer.m_CachedPtr == IntPtr.Zero || c.Transform.m_CachedPtr == IntPtr.Zero) return;
+        // Unity의 == 는 근사 비교라서 느린 움직임을 놓친다. 성분을 그대로 비교한다.
+        Vector3 p = c.Transform.position, p0 = c.Position;
+        Quaternion q = c.Transform.rotation, q0 = c.Rotation;
+        if (p.x != p0.x || p.y != p0.y || p.z != p0.z || q.x != q0.x || q.y != q0.y || q.z != q0.z || q.w != q0.w) { _moved++; return; }
+        SetStatic(c.Renderer, true);
+        Changed.Add(c.Renderer);
+        _applied++;
+    }
+
+    private static void SetStatic(MeshRenderer renderer, bool value)
+    {
+        if (renderer.m_CachedPtr != IntPtr.Zero) renderer.staticShadowCaster = value;
+    }
+
+    private static void Report()
+    {
+        Log.Info($"[정적 그림자] 씬 '{SceneManager.GetActiveScene().name}': 동적 캐스터 {_dynamicSeen}개 중 {_applied}개 보정, " +
+                 $"제외 {Skipped.Values.Sum()}개, 관찰 중 움직임 {_moved}개");
+        if (Skipped.Count > 0)
+            Log.Info("[정적 그림자] 제외 이유: " + string.Join(", ", Skipped.OrderByDescending(p => p.Value).Take(12).Select(p => $"{p.Key} {p.Value}")));
+    }
+
+    /// <summary>캐시된 그림자 맵에 바뀐 분류를 반영한다.</summary>
+    private static void RequestShadowRefresh()
+    {
+        foreach (var updater in Find.All<OnDemandShadowMapUpdate>())
+            if (updater.hdLight != null) updater.hdLight.RequestShadowMapRendering();
+    }
+
+    private static void Block<T>() where T : Component
+    {
+        string reason = typeof(T).Name;
+        foreach (var c in Find.All<T>()) Blocked.TryAdd(c.transform.m_CachedPtr, reason);
+    }
+
+    private static bool SceneSelected()
+    {
+        var filters = List(Config.StaticFixScenes.Value);
+        if (filters.Length == 0) return true;
+        for (int i = 0; i < SceneManager.sceneCount; i++)
+        {
+            string name = SceneManager.GetSceneAt(i).name;
+            if (filters.Any(f => name.Contains(f, StringComparison.OrdinalIgnoreCase))) return true;
+        }
+        return false;
+    }
+
+    private static string[] List(string text) => text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}

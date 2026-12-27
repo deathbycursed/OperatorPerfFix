@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <AssemblyName>OperatorPerfFix</AssemblyName>
+    <RootNamespace>OperatorPerfFix</RootNamespace>
+    <Version>0.2.1</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GameDir Condition="'$(GameDir)' == ''">D:\SteamLibrary\steamapps\common\OPERATOR</GameDir>
+    <MelonDir>$(GameDir)\MelonLoader\net6</MelonDir>
+    <InteropDir>$(GameDir)\MelonLoader\Il2CppAssemblies</InteropDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <MelonRef Include="MelonLoader;0Harmony;Il2CppInterop.Runtime;Il2CppInterop.Common" />
+    <InteropRef Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppSystem.Core;Il2CppMirror;Il2CppBRGInstancedRenderer;Il2CppTND.FrameGen.Runtime.Core;Il2CppHTraceAO.Runtime;Il2CppHTraceSSGI" />
+    <InteropRef Include="UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule;UnityEngine.UICommonModule" />
+    <InteropRef Include="UnityEngine.PhysicsModule;UnityEngine.AnimationModule;UnityEngine.DirectorModule;Unity.InputSystem" />
+    <InteropRef Include="Unity.RenderPipelines.Core.Runtime;Unity.RenderPipelines.GPUDriven.Runtime;Unity.RenderPipelines.HighDefinition.Runtime" />
+    <Reference Include="@(MelonRef)" HintPath="$(MelonDir)\%(Identity).dll" Private="false" />
+    <Reference Include="@(InteropRef)" HintPath="$(InteropDir)\%(Identity).dll" Private="false" />
+    <EmbeddedResource Include="Resources\rva_targets.tsv" LogicalName="rva_targets.tsv" />
+  </ItemGroup>
+
+  <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(InteropDir)\Assembly-CSharp.dll')" Text="$(InteropDir)에 Assembly-CSharp.dll이 없습니다. MelonLoader로 게임을 한 번 실행하거나 -p:GameDir=경로 를 지정하세요." />
+  </Target>
+</Project>
