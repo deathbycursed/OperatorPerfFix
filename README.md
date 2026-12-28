@@ -13,6 +13,10 @@ v0.2.1 is an unofficial MelonLoader mod for OPERATOR v0.10.0.4595 (Unity 6000.7.
 
 Measured on an RTX 5070 12GB with DirectX 11. Each pair shows the same map with the fixes off and then with both the F9 hotfix and F11 profile on.
 
+![Logar Province Day Before/After](docs/perffix_thumbnail_logar.png)
+
+![Measured Results Across 3 Maps](docs/perffix_benchmark_3maps.png)
+
 | Map | Average FPS | GPU frame time | Other measurements |
 | --- | ---: | ---: | --- |
 | Logar Province Day | 59.4 → 98.1 (+65%) | 16.6 → 10.1 ms (−39%) | Shadow distance 500 → 150 m |
