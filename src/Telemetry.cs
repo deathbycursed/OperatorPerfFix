@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 
 namespace OperatorPerfFix;
 
-/// <summary>0.5초마다 한 번 집계해 화면과 CSV에 쓴다. 꺼져 있으면 아무 일도 하지 않는다.</summary>
+/// <summary>When enabled, aggregate samples every half second and report them in the overlay and CSV.</summary>
 internal static class Telemetry
 {
     private const float Interval = 0.5f;
@@ -19,7 +19,7 @@ internal static class Telemetry
         "lod_bias,tex_current_mb,tex_desired_mb,vram_mb,dlssg_failures,hotfix";
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-    private static readonly float[] Frames = new float[2048]; // 최근 프레임 시간(초)
+    private static readonly float[] Frames = new float[2048]; // Recent frame times in seconds.
     private static readonly float[] Sorted = new float[2048];
     private static readonly StringBuilder Text = new(1024);
 
@@ -49,30 +49,30 @@ internal static class Telemetry
     {
         _timing ??= new Il2CppStructArray<FrameTiming>(1);
         _timingSupported = FrameTimingManager.IsFeatureEnabled();
-        if (!_timingSupported) Log.Warn("[텔레메트리] 이 빌드는 FrameTimingManager가 꺼져 있어 CPU/GPU 시간이 비어 있을 수 있다.");
+        if (!_timingSupported) Log.Warn("[Telemetry] FrameTimingManager is disabled in this build. CPU and GPU times may be unavailable.");
         _vram = SystemInfo.graphicsMemorySize;
         _frameCount = _frameHead = 0;
         _lastRequests = OnDemandShadowMapUpdate.TotalShadowMapRequests;
         ResetInterval();
         _content ??= new GUIContent();
         _content.text = "OperatorPerfFix: measuring...";
-        Log.Try("CSV 열기", OpenCsv);
+        Log.Try("[Telemetry] Open CSV", OpenCsv);
         Enabled = true;
-        Log.Info($"[텔레메트리] 켜짐. 기록 파일: {(_csv is null ? "없음(오버레이만)" : _path)}");
+        Log.Info($"[Telemetry] Enabled. CSV: {(_csv is null ? "unavailable (overlay only)" : _path)}");
     }
 
     internal static void Stop()
     {
         if (!Enabled) return;
         Enabled = false;
-        Log.Try("CSV 닫기", () => _csv?.Dispose());
+        Log.Try("[Telemetry] Close CSV", () => _csv?.Dispose());
         _csv = null;
-        Log.Info("[텔레메트리] 꺼짐");
+        Log.Info("[Telemetry] Disabled.");
     }
 
     private static void OpenCsv()
     {
-        // 열 구성이 다른 예전 파일에 이어 쓰면 표가 깨지므로 이름을 바꿔 보관한다.
+        // Archive older CSV files with a different column layout before writing new samples.
         if (File.Exists(_path))
         {
             string? first;
@@ -133,8 +133,8 @@ internal static class Telemetry
         double perFrame = (requests - _firstRequests) / (double)_intervalFrames;
         int quality = OnDemandShadowMapUpdate.VideoShadowQuality;
         float distance = float.NaN, legacyDistance = float.NaN;
-        Log.Try("HDRP 그림자 거리 읽기", () => distance = ShadowDistance.ReadEffective());
-        Log.Try("QualitySettings 그림자 거리 읽기", () => legacyDistance = QualitySettings.shadowDistance);
+        Log.Try("[Telemetry] Read HDRP shadow distance", () => distance = ShadowDistance.ReadEffective());
+        Log.Try("[Telemetry] Read QualitySettings shadow distance", () => legacyDistance = QualitySettings.shadowDistance);
         float lod = QualitySettings.lodBias;
         double current = Texture.currentTextureMemory / 1048576.0, desired = Texture.desiredTextureMemory / 1048576.0;
         string hotfix = Hotfixes.Summary();
@@ -158,11 +158,11 @@ internal static class Telemetry
         Number(distance); Number(legacyDistance);
         Text.Append(Inv, $"{lod:0.000},{current:0},{desired:0},{_vram},{DlssgMonitor.Failures},");
         Quote(hotfix);
-        if (Log.Try("CSV 쓰기", () => { _csv.WriteLine(Text); _csv.Flush(); })) return;
-        _csv = null; // 디스크가 가득 찬 경우 등. 오버레이는 계속 쓴다.
+        if (Log.Try("[Telemetry] Write CSV", () => { _csv.WriteLine(Text); _csv.Flush(); })) return;
+        _csv = null; // Keep the overlay active if writing fails, for example when the disk is full.
     }
 
-    /// <summary>최근 프레임(최대 2048개) 중 가장 느린 1%의 평균 FPS.</summary>
+    /// <summary>Average FPS for the slowest 1% of recent frames (up to 2048 frames).</summary>
     private static double OnePercentLow()
     {
         Array.Copy(Frames, Sorted, _frameCount);

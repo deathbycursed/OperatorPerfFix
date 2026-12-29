@@ -1,4 +1,4 @@
-// Assembly-CSharp interop에 같은 이름의 특성이 들어 있어 컴파일러가 잘못된 쪽을 고른다. 소스에 정의하면 이쪽이 우선한다.
+// Assembly-CSharp interop defines attributes with the same names. Local definitions take precedence during compilation.
 namespace System.Runtime.CompilerServices;
 
 [AttributeUsage(AttributeTargets.All, Inherited = false)]

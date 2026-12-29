@@ -6,10 +6,10 @@ using UObject = UnityEngine.Object;
 
 namespace OperatorPerfFix;
 
-/// <summary>모드가 만드는 전역 Volume 하나와 그 안의 설정 하나.</summary>
+/// <summary>A global volume created by the mod with one settings component.</summary>
 internal sealed class OwnVolume<T> where T : VolumeComponent
 {
-    // 게임 맵은 100000부터 1000000000까지 쓴다. 정렬은 단순 비교라서 이 값이면 항상 맨 끝이나 맨 앞에 온다.
+    // Map priorities range from 100000 to 1000000000. These priorities place the mod's volume at either end of the sorted list.
     internal const float Highest = 1e30f, Lowest = -1e30f;
 
     private readonly string _name;

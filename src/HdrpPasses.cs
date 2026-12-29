@@ -12,8 +12,8 @@ using CameraSettings = Il2Cpp.CameraSettings;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// GPU 비용이 큰 HDRP 패스를 하나씩 끈다. HDRP가 패스마다 확인하는 카메라 FrameSettings 비트를 쓰므로
-/// Volume 우선순위의 영향을 받지 않는다. 바꾸는 비트의 원래 값만 기억했다가 그 비트만 되돌린다.
+/// Disable costly HDRP passes individually using the camera FrameSettings bits that HDRP reads for each pass.
+/// Volume priority does not affect these bits. Save and restore only the bits changed here.
 /// </summary>
 internal static class HdrpPasses
 {
@@ -21,20 +21,20 @@ internal static class HdrpPasses
 
     internal static readonly Pass[] All =
     {
-        new("VolumetricClouds", "clouds", "볼류메트릭 구름", new[] { FrameSettingsField.VolumetricClouds },
+        new("VolumetricClouds", "clouds", "Volumetric clouds", new[] { FrameSettingsField.VolumetricClouds },
             s => Get<VolumetricClouds>(s)?.enable.value == true),
-        new("VolumetricFog", "fog", "볼류메트릭 안개", new[] { FrameSettingsField.Volumetrics },
+        new("VolumetricFog", "fog", "Volumetric fog", new[] { FrameSettingsField.Volumetrics },
             s => Get<Fog>(s) is { } f && f.enabled.value && f.enableVolumetricFog.value),
-        new("ContactShadows", "contact", "컨택트 섀도우", new[] { FrameSettingsField.ContactShadows },
+        new("ContactShadows", "contact", "Contact shadows", new[] { FrameSettingsField.ContactShadows },
             s => Get<ContactShadows>(s)?.enable.value == true),
-        new("ScreenSpaceReflection", "ssr", "화면 공간 반사(SSR)", new[] { FrameSettingsField.SSR, FrameSettingsField.TransparentSSR },
+        new("ScreenSpaceReflection", "ssr", "Screen-space reflections (SSR)", new[] { FrameSettingsField.SSR, FrameSettingsField.TransparentSSR },
             s => Get<ScreenSpaceReflection>(s)?.enabled.value == true),
-        new("ScreenSpaceGlobalIllumination", "ssgi", "화면 공간 전역 조명(SSGI). HTraceSSGI도 함께 끈다", new[] { FrameSettingsField.SSGI },
+        new("ScreenSpaceGlobalIllumination", "ssgi", "Screen-space global illumination (SSGI), including HTraceSSGI", new[] { FrameSettingsField.SSGI },
             s => Get<GlobalIllumination>(s)?.enable.value == true || Find.All<HTraceSSGI>().Any(c => c.isActiveAndEnabled)),
-        new("AmbientOcclusion", "ao", "주변 차폐(SSAO). 게임이 쓰는 HTraceAO도 함께 끈다", new[] { FrameSettingsField.SSAO },
+        new("AmbientOcclusion", "ao", "Screen-space ambient occlusion (SSAO), including HTraceAO", new[] { FrameSettingsField.SSAO },
             s => Get<ScreenSpaceAmbientOcclusion>(s)?.intensity.value > 0f || Find.All<HTraceAO>().Any(c => c.isActiveAndEnabled)),
-        new("SubsurfaceScattering", "sss", "피부 표면하 산란(SSS)", new[] { FrameSettingsField.SubsurfaceScattering }, _ => true),
-        new("MicroShadows", "micro", "마이크로 섀도우", Array.Empty<FrameSettingsField>(),
+        new("SubsurfaceScattering", "sss", "Skin subsurface scattering (SSS)", new[] { FrameSettingsField.SubsurfaceScattering }, _ => true),
+        new("MicroShadows", "micro", "Micro shadows", Array.Empty<FrameSettingsField>(),
             s => Get<MicroShadowing>(s)?.enable.value == true),
     };
 
@@ -42,7 +42,7 @@ internal static class HdrpPasses
     {
         internal HDAdditionalCameraData Data = null!;
         internal bool OriginalCustom;
-        internal BitArray128 OriginalMask;                       // customRenderingSettings가 꺼져 있던 카메라에서만 쓴다
+        internal BitArray128 OriginalMask;                       // Used only for cameras that had customRenderingSettings disabled.
         internal readonly Dictionary<int, (bool Mask, bool Value)> Bits = new();
     }
 
@@ -57,9 +57,27 @@ internal static class HdrpPasses
     private static Pass[] _off = Array.Empty<Pass>();
     private static float _next, _verifyAt = -1f;
 
+    // Search the scene only when the active cameras change or the rescan interval elapses.
+    private const float RescanSeconds = 10f;
+    private static List<HDAdditionalCameraData> _cameraList = new();
+    private static List<HTraceSSGI> _ssgiList = new();
+    private static List<HTraceAO> _aoList = new();
+    private static FrameSettingsField[] _fields = Array.Empty<FrameSettingsField>();
+    private static float _rescanAt;
+    private static long _cameraSet;
+
+    /// <summary>Fingerprint the active camera set to detect changes such as a scope camera switching on or off.</summary>
+    private static long CameraSet()
+    {
+        var cameras = Camera.allCameras;
+        long hash = cameras.Length;
+        for (int i = 0; i < cameras.Length; i++) hash = hash * 31 + cameras[i].GetInstanceID();
+        return hash;
+    }
+
     internal static bool ProfileOn { get; private set; }
 
-    /// <summary>오버레이와 CSV에 쓰는, 지금 꺼 둔 패스 목록.</summary>
+    /// <summary>Passes currently disabled, for the overlay and CSV.</summary>
     internal static string Status => (_off.Length == 0 ? "none" : string.Join(",", _off.Select(p => p.Code))) + (ProfileOn ? " profile:on" : "");
 
     internal static void Init() => ProfileOn = Config.HdrpProfileOnStart.Value;
@@ -68,10 +86,10 @@ internal static class HdrpPasses
     {
         if (!Hotfixes.Active)
         {
-            Log.Info($"[HDRP] 핫픽스가 꺼져 있어 성능 프로파일을 바꾸지 않는다. {Config.HotfixKey}를 먼저 누른다.");
+            Log.Info($"[HDRP] Enable hotfixes with {Config.HotfixKey} before toggling the performance profile.");
             return;
         }
-        Log.Try("설정 다시 읽기", Config.Reload);
+        Log.Try("[Config] Reload preferences", Config.Reload);
         ProfileOn = !ProfileOn;
         Apply();
     }
@@ -81,21 +99,22 @@ internal static class HdrpPasses
         var wanted = Hotfixes.Active ? All.Where(p => Config.IsForcedOff(p) || (ProfileOn && Config.InProfile(p))).ToArray() : Array.Empty<Pass>();
         if (!wanted.SequenceEqual(_off))
         {
-            // 이미 꺼 둔 패스는 원래 상태를 알 수 없으므로 새로 끄는 것만 기록한다.
+            // Record usage only for newly disabled passes, whose original state is still visible.
             var added = wanted.Except(_off).ToArray();
-            if (added.Length > 0) Log.Try("HDRP 패스 사용 여부 기록", () => ReportInUse(added));
+            if (added.Length > 0) Log.Try("[HDRP] Record pass usage", () => ReportInUse(added));
             Release();
             _off = wanted;
-            Log.Info($"[HDRP] 끈 패스: {Status}");
+            Log.Info($"[HDRP] Disabled passes: {Status}");
         }
-        _next = 0f;
+        _fields = _off.SelectMany(p => p.Fields).ToArray();
+        _next = _rescanAt = 0f;
         _verifyAt = _off.Length > 0 ? Time.unscaledTime + 3f : -1f;
     }
 
-    /// <summary>모든 카메라와 컴포넌트를 원래 상태로 되돌린다.</summary>
+    /// <summary>Restore the original camera and component settings.</summary>
     internal static void Release()
     {
-        foreach (var state in Cameras.Values) Log.Try("카메라 설정 되돌리기", () => Restore(state));
+        foreach (var state in Cameras.Values) Log.Try("[HDRP] Restore camera settings", () => Restore(state));
         Cameras.Clear();
         foreach (var effect in DisabledEffects)
             if (effect.m_CachedPtr != IntPtr.Zero) effect.enabled = true;
@@ -108,11 +127,21 @@ internal static class HdrpPasses
     internal static void Update()
     {
         if (_off.Length == 0 || Time.unscaledTime < _next) return;
-        _next = Time.unscaledTime + 0.5f; // 조준경처럼 나중에 생기는 카메라와 게임이 다시 켠 값을 따라잡는다.
+        _next = Time.unscaledTime + 0.5f; // Check for new cameras and reapply settings the game has reset.
 
-        foreach (var data in Find.All<HDAdditionalCameraData>()) Enforce(data);
-        if (IsOff("ssgi")) DisableAll<HTraceSSGI>();
-        if (IsOff("ao")) DisableAll<HTraceAO>();
+        long set = CameraSet();
+        if (set != _cameraSet || Time.unscaledTime >= _rescanAt)
+        {
+            _cameraSet = set;
+            _rescanAt = Time.unscaledTime + RescanSeconds;
+            _cameraList = Find.All<HDAdditionalCameraData>();
+            _ssgiList = IsOff("ssgi") ? Find.All<HTraceSSGI>() : new();
+            _aoList = IsOff("ao") ? Find.All<HTraceAO>() : new();
+        }
+        foreach (var data in _cameraList)
+            if (data.m_CachedPtr != IntPtr.Zero) Enforce(data);
+        DisableAll(_ssgiList);
+        DisableAll(_aoList);
         if (IsOff("micro") && !MicroOff.Enabled && MainCamera.VolumesReady) MicroOff.Enable(OwnVolume<MicroShadowing>.Highest);
 
         if (_verifyAt < 0f || Time.unscaledTime < _verifyAt) return;
@@ -121,23 +150,22 @@ internal static class HdrpPasses
 
     private static void Enforce(HDAdditionalCameraData data)
     {
-        var fields = _off.SelectMany(p => p.Fields);
-        if (!fields.Any()) return;
-        // 없어진 카메라의 주소가 다시 쓰일 수 있으므로 같은 객체인지도 본다.
+        if (_fields.Length == 0) return;
+        // A destroyed camera's address may be reused. Check the object as well.
         if (!Cameras.TryGetValue(data.m_CachedPtr, out var state) || state.Data.m_CachedPtr != data.m_CachedPtr)
         {
             var owner = Owner(data);
             state = new CameraState
             {
                 Data = data,
-                // 게임이 그림자를 끄려고 임시로 켠 상태라면 게임이 기억해 둔 원래 값을 쓴다.
+                // If the game temporarily enabled custom settings to disable shadows, use its saved original value.
                 OriginalCustom = owner?._shadowQualityOverrideActive == true ? owner._shadowQualityOriginalCustom : data.customRenderingSettings,
                 OriginalMask = data.renderingPathCustomFrameSettingsOverrideMask.mask,
             };
             Cameras[data.m_CachedPtr] = state;
             if (!data.customRenderingSettings)
             {
-                // 꺼져 있던 사용자 설정을 켜면 쓰이지 않던 다른 항목까지 살아나므로 우리 비트만 남긴다.
+                // Enabling custom settings would activate dormant overrides. Start with only our bits.
                 data.renderingPathCustomFrameSettingsOverrideMask = default;
             }
         }
@@ -145,12 +173,12 @@ internal static class HdrpPasses
         var settings = data.m_RenderingPathCustomFrameSettings;
         var mask = data.renderingPathCustomFrameSettingsOverrideMask;
         bool dirty = !data.customRenderingSettings;
-        foreach (var field in fields)
+        foreach (var field in _fields)
         {
             int bit = (int)field;
             bool inMask = GetBit(mask.mask, bit), value = GetBit(settings.bitDatas, bit);
             if (state.Bits.ContainsKey(bit) && inMask && !value) continue;
-            // 처음 보거나 그 사이 게임이 바꾼 값이다. 되돌릴 때 이 값을 쓴다.
+            // Save the initial value or the game's latest change for restoration.
             state.Bits[bit] = (inMask, value);
             SetBit(ref mask.mask, bit, true);
             SetBit(ref settings.bitDatas, bit, false);
@@ -177,7 +205,7 @@ internal static class HdrpPasses
         bool gameOverride = Owner(data)?._shadowQualityOverrideActive == true;
         if (!state.OriginalCustom && !gameOverride)
         {
-            // 게임이 그 사이 추가한 항목은 남기고, 비워 두었던 원래 항목을 되살린다.
+            // Preserve overrides the game added and restore the original dormant overrides.
             mask.mask.data1 |= state.OriginalMask.data1;
             mask.mask.data2 |= state.OriginalMask.data2;
             data.customRenderingSettings = false;
@@ -188,8 +216,8 @@ internal static class HdrpPasses
     }
 
     /// <summary>
-    /// 게임은 그림자를 끌 때 카메라 설정 전체를 복사해 두고, 되돌릴 때 그대로인지 비교한다.
-    /// 우리가 바꾼 값을 복사본에도 넣지 않으면 게임이 자기 설정을 끝까지 되돌리지 못한다.
+    /// The game saves a copy of all camera settings when disabling shadows and compares it during restoration.
+    /// Update the copy too so the game can complete its own restoration.
     /// </summary>
     internal static void SyncGameSnapshot(HDAdditionalCameraData data)
     {
@@ -205,35 +233,36 @@ internal static class HdrpPasses
         return owner == null ? null : owner;
     }
 
-    private static void DisableAll<T>() where T : Behaviour
+    private static void DisableAll<T>(List<T> effects) where T : Behaviour
     {
-        foreach (var effect in Find.All<T>())
+        foreach (var effect in effects)
         {
-            // 한 번도 켜지지 않은 것을 끄면 게임이 나중에 켤 때 초기화가 빠져 예외가 난다. 실제로 도는 것만 끈다.
+            if (effect.m_CachedPtr == IntPtr.Zero) continue;
+            // Disable only running effects. Disabling an uninitialized effect can cause an exception when the game enables it later.
             if (!effect.isActiveAndEnabled) continue;
             effect.enabled = false;
             if (DisabledEffects.All(e => e.m_CachedPtr != effect.m_CachedPtr)) DisabledEffects.Add(effect);
         }
     }
 
-    /// <summary>원래 꺼져 있던 패스는 꺼도 빨라지지 않는다. 결과를 잘못 읽지 않도록 미리 알려 준다.</summary>
+    /// <summary>Report passes already inactive so their removal is not credited with a speedup.</summary>
     private static void ReportInUse(Pass[] passes)
     {
         if (!MainCamera.TryGet(out var camera, out var stack)) return;
         var bits = camera._frameSettings_k__BackingField.bitDatas;
         var used = passes.Where(p => p.Fields.All(f => GetBit(bits, (int)f) || f == FrameSettingsField.TransparentSSR) && p.InUse(stack)).ToArray();
-        string List(IEnumerable<Pass> list) => string.Join(", ", list.Select(p => p.Code).DefaultIfEmpty("없음"));
-        Log.Info($"[HDRP] 끄기 전에 쓰이던 패스: {List(used)} / 원래 안 쓰이던 패스(효과 없음): {List(passes.Except(used))}");
+        string List(IEnumerable<Pass> list) => string.Join(", ", list.Select(p => p.Code).DefaultIfEmpty("none"));
+        Log.Info($"[HDRP] Active before disabling: {List(used)}. Already inactive (no performance gain): {List(passes.Except(used))}.");
     }
 
-    /// <summary>카메라가 실제 렌더에 쓴 최종 설정에서 비트가 꺼졌는지 확인한다.</summary>
+    /// <summary>Check the final frame settings the camera used for rendering.</summary>
     private static bool Verify()
     {
         if (!MainCamera.TryGet(out var camera, out _)) return false;
         var bits = camera._frameSettings_k__BackingField.bitDatas;
         var alive = _off.Where(p => p.Fields.Any(f => GetBit(bits, (int)f))).Select(p => p.Code).ToArray();
-        if (alive.Length == 0) Log.Info($"[HDRP] 메인 카메라에서 꺼진 것을 확인했다: {Status}");
-        else Log.Warn($"[HDRP] 메인 카메라에서 아직 켜져 있다: {string.Join(", ", alive)}");
+        if (alive.Length == 0) Log.Info($"[HDRP] Verified disabled on the main camera: {Status}");
+        else Log.Warn($"[HDRP] Still active on the main camera: {string.Join(", ", alive)}");
         return true;
     }
 

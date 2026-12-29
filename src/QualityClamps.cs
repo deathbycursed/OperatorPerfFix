@@ -7,8 +7,8 @@ using UnityEngine;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// 게임이 품질 값을 적용하는 마지막 단계에서 상한을 건다. 저장 단계는 건드리지 않으므로 사용자의 게임 설정은 그대로 남는다.
-/// 요청값을 기억해 두었다가 핫픽스를 끄면 되돌린다.
+/// Apply caps when the game applies quality settings, leaving the player's saved preferences intact.
+/// Remember requested values so they can be restored when the hotfix is disabled.
 /// </summary>
 internal static class QualityClamps
 {
@@ -39,19 +39,19 @@ internal static class QualityClamps
             AccessTools.Method(typeof(TerrainQualitySwitch), nameof(TerrainQualitySwitch.SetTerrainQuality)), prefix: Own(nameof(TerrainPrefix)));
     }
 
-    /// <summary>현재 Active 상태와 설정에 맞춰 모든 값을 다시 적용한다. 끌 때도 같은 경로로 원래 값이 돌아온다.</summary>
+    /// <summary>Reapply the current caps or restore original values when hotfixes are disabled.</summary>
     internal static void Reapply()
     {
-        Log.Try("그림자 단계 적용", ReapplyShadow);
-        Log.Try("태양 그림자 해상도 적용", () =>
+        Log.Try("[Shadow] Apply shadow quality", ReapplyShadow);
+        Log.Try("[Shadow] Apply sun shadow resolution", () =>
         {
             foreach (var sun in Find.All<DirectionalLightResolution>())
             {
                 if (ShadowOn) ClampSun(sun);
-                else if (!Hotfixes.Active) sun.SetShadowResolution(); // 게임이 저장된 설정으로 다시 계산한다
+                else if (!Hotfixes.Active) sun.SetShadowResolution(); // Let the game recalculate from its saved settings.
             }
         });
-        Log.Try("LOD 적용", () =>
+        Log.Try("[Hotfix] Apply LOD bias", () =>
         {
             foreach (var cam in Find.All<CameraSettings>())
             {
@@ -60,8 +60,8 @@ internal static class QualityClamps
                 else if (!Hotfixes.Active) cam.SetMaxLod();
             }
         });
-        Log.Try("수풀 밀도 적용", ReapplyFoliage);
-        Log.Try("지형 단계 적용", () =>
+        Log.Try("[Hotfix] Apply foliage density", ReapplyFoliage);
+        Log.Try("[Hotfix] Apply terrain quality", () =>
         {
             if (_terrainRequested < 0 || (Hotfixes.Active && !TerrainOn)) return;
             int value = TerrainOn ? Math.Min(_terrainRequested, Config.TerrainQualityCap) : _terrainRequested;
@@ -77,7 +77,7 @@ internal static class QualityClamps
         if (value == current) return;
         Internal(() => OnDemandShadowMapUpdate.SetVideoShadowQuality(value));
         foreach (var cam in Find.All<CameraSettings>()) cam.UpdateShadowsQuality();
-        Log.Info($"[그림자] 단계 {current} -> {value} (사용자 설정 {_shadowRequested})");
+        Log.Info($"[Shadow] Quality {current} -> {value} (player setting {_shadowRequested})");
     }
 
     private static void ReapplyFoliage()
@@ -85,7 +85,7 @@ internal static class QualityClamps
         var manager = GameManager.instance;
         var group = manager == null ? null : manager.TerrainDetailsPrototypeGroup;
         if (group == null) return;
-        // 훅이 아직 불리지 않았다면 현재 밀도가 게임의 원래 값이다.
+        // Before the first hook invocation, the current density is the game's original value.
         if (_foliageBase < 0f) _foliageBase = group.density;
         float target = FoliageOn ? _foliageBase * Config.FoliageScale : _foliageBase;
         if (Math.Abs(group.density - target) > 0.0001f) group.SetDensity(target);
@@ -107,15 +107,15 @@ internal static class QualityClamps
         if (ShadowOn) __0 = Math.Min(_shadowRequested, Config.ShadowQualityCap);
     }
 
-    /// <summary>컴파일러가 SetVideoShadowQuality 호출을 인라인했을 때를 대비한 두 번째 확인.</summary>
-    private static void MenuShadowPostfix(int __result) => Log.Try("ApplyShadowQuality 후처리", () =>
+    /// <summary>Check again in case the compiler inlined the call to SetVideoShadowQuality.</summary>
+    private static void MenuShadowPostfix(int __result) => Log.Try("[Shadow] ApplyShadowQuality postfix", () =>
     {
         _shadowRequested = Math.Clamp(__result, 0, 4);
         if (ShadowOn && OnDemandShadowMapUpdate.VideoShadowQuality > Config.ShadowQualityCap) ReapplyShadow();
-        Log.Info($"[그림자] 메뉴 요청 {_shadowRequested}, 실제 적용 {OnDemandShadowMapUpdate.VideoShadowQuality}");
+        Log.Info($"[Shadow] Menu requested {_shadowRequested}, applied {OnDemandShadowMapUpdate.VideoShadowQuality}");
     });
 
-    private static void SunPostfix(DirectionalLightResolution __instance) => Log.Try("태양 해상도 훅", () => ClampSun(__instance));
+    private static void SunPostfix(DirectionalLightResolution __instance) => Log.Try("[Shadow] Sun resolution hook", () => ClampSun(__instance));
 
     private static void ClampSun(DirectionalLightResolution sun)
     {
@@ -128,9 +128,9 @@ internal static class QualityClamps
         if (setting.useOverride && setting.@override > cap) light.SetShadowResolution(cap);
     }
 
-    private static void LodPostfix(CameraSettings __instance) => Log.Try("LOD 훅", () => ClampLod(__instance));
+    private static void LodPostfix(CameraSettings __instance) => Log.Try("[Hotfix] LOD bias hook", () => ClampLod(__instance));
 
-    /// <summary>HDRP는 카메라의 FrameSettings로 lodBias를 정하므로 QualitySettings만 바꾸면 효과가 없다.</summary>
+    /// <summary>HDRP reads lodBias from camera FrameSettings. Changing QualitySettings alone has no effect.</summary>
     private static void ClampLod(CameraSettings cam)
     {
         if (!LodOn) return;
@@ -149,7 +149,7 @@ internal static class QualityClamps
         if (QualitySettings.lodBias > cap) QualitySettings.lodBias = cap;
     }
 
-    private static void FoliagePostfix(GameManager __instance, int __0) => Log.Try("수풀 훅", () =>
+    private static void FoliagePostfix(GameManager __instance, int __0) => Log.Try("[Hotfix] Foliage density hook", () =>
     {
         _foliageRequested = __0;
         var group = __instance.TerrainDetailsPrototypeGroup;

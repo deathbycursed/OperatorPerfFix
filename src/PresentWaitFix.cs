@@ -6,48 +6,48 @@ using System.Threading;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// UnityPlayer의 D3D11 코드는 DXGI 프레임 대기 객체를 INFINITE로 기다린다. Present가 빠지거나 실패해 신호를 잃으면
-/// Alt-Tab 뒤 영원히 멈추므로, 메모리에서 대기 상한만 유한한 값으로 바꾼다. 디스크의 파일은 건드리지 않는다.
+/// Unity's D3D11 backend waits indefinitely on DXGI frame events. A missed or failed Present can leave the wait unsignaled
+/// after Alt-Tab. Apply a finite timeout in process memory.
 /// </summary>
 internal static unsafe class PresentWaitFix
 {
     internal const int MinTimeoutMs = 100, MaxTimeoutMs = 10000;
     private const uint Infinite = 0xFFFFFFFF, PageExecuteReadWrite = 0x40;
 
-    /// <summary>Before 바로 뒤, Rva 위치에 mov r9d, imm32(41 B9 + 4바이트)가 있고 그 뒤에 After가 이어진다.</summary>
+    /// <summary>Before and After surround the mov r9d, imm32 instruction (41 B9 plus four bytes) at Rva.</summary>
     private sealed record Site(int Rva, string Before, string After);
 
     private static readonly Site[] Sites =
     {
-        // GfxDeviceD3D11Base::WaitForLastPresentationAndGetTimestamp의 프레임 대기
+        // Frame wait in GfxDeviceD3D11Base::WaitForLastPresentationAndGetTimestamp.
         new(0x1957530, "4438A160030000743E488B8150030000488945C0488B8158030000488945C80F1F00",
             "897C24204533C0488D55C0B902000000FF15240F66003DC000000074DDEB0C"),
-        // 프레임 큐 길이를 줄일 때 남는 신호를 거두는 대기
+        // Drain outstanding signals when reducing the frame queue length.
         new(0x18B10F2, "2BFE743F488B43084889442430488B43104889442438",
             "C7442420010000004533C0488D542430B902000000FF155D7370003DC000000074D883EF0175C1"),
     };
 
     private static byte* _module;
-    private static uint _applied; // 0이면 적용하지 않은 상태
+    private static uint _applied; // Zero until the patch has been applied.
 
-    /// <summary>오버레이와 CSV에 쓰는 짧은 상태 코드.</summary>
+    /// <summary>Short status code for the overlay and CSV.</summary>
     internal static string Status { get; private set; } = "off";
 
     internal static void Init()
     {
         if (!Config.FixAltTabPresentDeadlock.Value) return;
         int requested = Config.PresentWaitTimeoutMs.Value, timeout = Math.Clamp(requested, MinTimeoutMs, MaxTimeoutMs);
-        if (timeout != requested) Log.Warn($"[PresentWait] PresentWaitTimeoutMs={requested}은 범위({MinTimeoutMs}~{MaxTimeoutMs}) 밖이라 {timeout}을 쓴다.");
+        if (timeout != requested) Log.Warn($"[PresentWait] PresentWaitTimeoutMs={requested} is outside the range {MinTimeoutMs} to {MaxTimeoutMs}. Using {timeout} ms.");
 
         Status = "skipped";
         string? error = Apply((byte*)GetModuleHandleW("UnityPlayer.dll"), (uint)timeout);
         if (error is not null)
         {
-            Log.Warn($"[PresentWait] 건너뜀. {error}");
+            Log.Warn($"[PresentWait] Skipped. {error}");
             return;
         }
         Status = $"{timeout}ms";
-        Log.Info($"[PresentWait] UnityPlayer.dll+0x{Sites[0].Rva:X}, 0x{Sites[1].Rva:X} 대기 상한 INFINITE -> {timeout} ms 적용");
+        Log.Info($"[PresentWait] Changed the wait from INFINITE to {timeout} ms at UnityPlayer.dll offsets 0x{Sites[0].Rva:X} and 0x{Sites[1].Rva:X}.");
     }
 
     internal static void Restore()
@@ -56,27 +56,27 @@ internal static unsafe class PresentWaitFix
         string? error = Revert();
         if (error is not null)
         {
-            Log.Warn($"[PresentWait] 원본 복원 실패. {error}");
+            Log.Warn($"[PresentWait] Could not restore the original timeout. {error}");
             return;
         }
         Status = "off";
-        Log.Info("[PresentWait] 대기 상한을 원본(INFINITE)으로 복원");
+        Log.Info("[PresentWait] Restored the original timeout (INFINITE).");
     }
 
-    /// <summary>모든 위치가 원본과 정확히 같을 때만 쓴다. 성공하면 null, 아니면 이유를 돌려준다.</summary>
+    /// <summary>Write only if every site matches the original bytes. Return null on success or the reason for failure.</summary>
     internal static string? Apply(byte* module, uint timeoutMs)
     {
-        if (module == null) return "UnityPlayer.dll을 찾지 못했다";
-        if (_applied != 0) return "이미 적용돼 있다";
+        if (module == null) return "Could not find UnityPlayer.dll";
+        if (_applied != 0) return "Patch already applied";
         foreach (var site in Sites)
             if (!Matches(module, site, Infinite))
-                return $"0x{site.Rva:X}의 코드가 검증된 빌드와 다르다. 게임이 업데이트됐을 수 있다";
+                return $"Code at 0x{site.Rva:X} differs from the verified build. The game may have been updated";
 
         for (int i = 0; i < Sites.Length; i++)
         {
             string? error = Write(module + Sites[i].Rva + 2, timeoutMs);
             if (error is null) continue;
-            while (--i >= 0) error += Write(module + Sites[i].Rva + 2, Infinite) is { } undo ? $", 되돌리기 실패: {undo}" : "";
+            while (--i >= 0) error += Write(module + Sites[i].Rva + 2, Infinite) is { } undo ? $", rollback failed: {undo}" : "";
             return error;
         }
         _module = module;
@@ -84,12 +84,12 @@ internal static unsafe class PresentWaitFix
         return null;
     }
 
-    /// <summary>우리가 쓴 값이 그대로 있는 위치만 되돌린다.</summary>
+    /// <summary>Restore only sites that still contain the value written by this mod.</summary>
     internal static string? Revert()
     {
         string? error = null;
         foreach (var site in Sites)
-            error ??= Matches(_module, site, _applied) ? Write(_module + site.Rva + 2, Infinite) : $"0x{site.Rva:X}를 다른 코드가 바꿨다";
+            error ??= Matches(_module, site, _applied) ? Write(_module + site.Rva + 2, Infinite) : $"Another patch changed 0x{site.Rva:X}";
         if (error is null) _applied = 0;
         return error;
     }
@@ -98,7 +98,7 @@ internal static unsafe class PresentWaitFix
     {
         byte[] before = Convert.FromHexString(site.Before), after = Convert.FromHexString(site.After);
         byte* at = module + site.Rva;
-        // 더 작은 DLL에서 범위 밖을 읽으면 게임이 꺼지므로 PE 헤더의 SizeOfImage를 먼저 본다.
+        // Check the PE header's SizeOfImage first to avoid reading past the end of a smaller DLL.
         uint imageSize = *(uint*)(module + *(int*)(module + 0x3C) + 0x50);
         return site.Rva + 6L + after.Length <= imageSize
             && new ReadOnlySpan<byte>(at - before.Length, before.Length).SequenceEqual(before)
@@ -108,15 +108,15 @@ internal static unsafe class PresentWaitFix
 
     private static string? Write(byte* imm, uint value)
     {
-        // 다른 스레드가 실행 중일 수 있으므로 4바이트를 포함하는 정렬된 8바이트를 한 번에 바꾼다.
+        // Other threads may be executing here. Replace the aligned eight-byte cell containing the four-byte operand atomically.
         long* cell = (long*)((nint)imm & ~7);
         int shift = (int)(imm - (byte*)cell) * 8;
-        if (shift > 32) return "쓸 위치가 8바이트 경계를 넘는다";
+        if (shift > 32) return "The write would cross an eight-byte boundary";
         if (!VirtualProtect(cell, 8, PageExecuteReadWrite, out uint protection)) return LastError("VirtualProtect");
         long old = Volatile.Read(ref *cell);
         Interlocked.Exchange(ref *cell, (old & ~(0xFFFFFFFFL << shift)) | ((long)value << shift));
         if (!FlushInstructionCache(GetCurrentProcess(), cell, 8)) Log.Warn($"[PresentWait] {LastError("FlushInstructionCache")}");
-        if (!VirtualProtect(cell, 8, protection, out _)) Log.Warn($"[PresentWait] 메모리 보호 속성 복원 실패: {LastError("VirtualProtect")}");
+        if (!VirtualProtect(cell, 8, protection, out _)) Log.Warn($"[PresentWait] Failed to restore memory protection: {LastError("VirtualProtect")}");
         return null;
     }
 

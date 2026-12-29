@@ -4,7 +4,7 @@
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <AssemblyName>OperatorPerfFix</AssemblyName>
     <RootNamespace>OperatorPerfFix</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -26,6 +26,6 @@
   </ItemGroup>
 
   <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="!Exists('$(InteropDir)\Assembly-CSharp.dll')" Text="$(InteropDir)에 Assembly-CSharp.dll이 없습니다. MelonLoader로 게임을 한 번 실행하거나 -p:GameDir=경로 를 지정하세요." />
+    <Error Condition="!Exists('$(InteropDir)\Assembly-CSharp.dll')" Text="Assembly-CSharp.dll is missing from $(InteropDir). Launch the game once with MelonLoader or set -p:GameDir to the game install path." />
   </Target>
 </Project>

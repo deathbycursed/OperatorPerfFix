@@ -1,5 +1,5 @@
-# 원본: operator_analysis/moonshot_graphify/rva_map.tsv (GameAssembly.dll SHA-256 2a70d115e2ebe0c43ea4e6411df648b543b3bb8f2a85945437bbff8e6da64da5)
-# GPUResidentDrawer 행만 MelonLoader/Il2CppAssemblies/MethodAddressToToken.db에서 읽었다(rva_map은 Assembly-CSharp만 다룬다). token 0은 대조하지 않는다는 뜻이다.
+# Source: operator_analysis/moonshot_graphify/rva_map.tsv (GameAssembly.dll SHA-256 2a70d115e2ebe0c43ea4e6411df648b543b3bb8f2a85945437bbff8e6da64da5)
+# GPUResidentDrawer rows come from MelonLoader/Il2CppAssemblies/MethodAddressToToken.db because rva_map covers only Assembly-CSharp. A token of 0 skips token comparison.
 token	rva	bodies_sharing_rva	method	use
 0x60010a2	0xa65350	1	GameManager.ApplyFoliageQuality	patch
 0x60010c7	0xa72340	1	GameManager.ToggleOcclusionCullingGPURD	call

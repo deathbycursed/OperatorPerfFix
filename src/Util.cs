@@ -16,12 +16,12 @@ internal static class Log
     internal static void Info(string text) => Out.Msg(text);
     internal static void Warn(string text) => Out.Warning(text);
 
-    /// <summary>같은 곳에서 매 프레임 실패해도 로그는 한 번만 남긴다.</summary>
+    /// <summary>Log only the first failure at each call site, even if it fails every frame.</summary>
     internal static void Once(string where, Exception e)
     {
         bool first;
         lock (Seen) first = Seen.Add(where);
-        if (first) Out.Error($"{where} 실패 (이후 같은 오류는 생략): {e}");
+        if (first) Out.Error($"{where} failed (subsequent errors suppressed): {e}");
     }
 
     internal static bool Try(string where, Action action)
@@ -36,7 +36,7 @@ internal static class Find
     internal static Il2CppReferenceArray<UObject> Raw<T>() where T : UObject =>
         UObject.FindObjectsByType(Il2CppType.Of<T>(), FindObjectsInactive.Include, FindObjectsSortMode.None);
 
-    /// <summary>관리 래퍼를 만들지 않고 배열 원소의 IL2CPP 객체 포인터를 읽는다.</summary>
+    /// <summary>Read an array element's IL2CPP object pointer without allocating a managed wrapper.</summary>
     internal static unsafe IntPtr Pointer(Il2CppReferenceArray<UObject> array, int index) =>
         ((IntPtr*)(array.Pointer + 4 * IntPtr.Size))[index];
 

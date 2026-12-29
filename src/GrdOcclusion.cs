@@ -8,8 +8,8 @@ using UnityEngine.Rendering;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// ToggleOcclusionCullingGPURD는 HDRP 에셋 값만 바꾼다. 실행 중인 GPU Resident Drawer는 만들어질 때 읽은 값을 계속 쓰고
-/// 플레이어 빌드의 ReinitializeIfNeeded는 빈 함수라서, Reinitialize까지 불러야 실제로 켜진다.
+/// ToggleOcclusionCullingGPURD changes only the HDRP asset. The active GPU Resident Drawer keeps the value it read at startup.
+/// ReinitializeIfNeeded is a no-op in player builds, so call Reinitialize to apply the change.
 /// </summary>
 internal static class GrdOcclusion
 {
@@ -20,7 +20,7 @@ internal static class GrdOcclusion
     private static bool _blocked, _changed, _pending;
     private static float _nextTry, _giveUpAt, _clearFlagAt = -1f;
 
-    /// <summary>오버레이와 CSV에 쓰는 짧은 상태 코드.</summary>
+    /// <summary>Short status code for the overlay and CSV.</summary>
     internal static string Status { get; private set; } = "wait";
 
     internal static void Init(string dataDir)
@@ -31,7 +31,7 @@ internal static class GrdOcclusion
         if (!File.Exists(_flagPath)) return;
         _blocked = true;
         Status = "blocked-after-crash";
-        Log.Warn($"[GRD] 지난 실행이 GRD 재초기화 직후 끝나서 이 기능을 건너뛴다. 다시 시도하려면 {_flagPath} 파일을 지운다.");
+        Log.Warn($"[GRD] The previous session ended just after reinitialization. Skipping it this session. Delete {_flagPath} to retry.");
     }
 
     internal static void Begin()
@@ -55,7 +55,7 @@ internal static class GrdOcclusion
             return;
         }
         _pending = false;
-        if (!Log.Try("GRD 오클루전 켜기", () => Enable(manager))) Status = "error";
+        if (!Log.Try("[GRD] Enable occlusion culling", () => Enable(manager))) Status = "error";
     }
 
     private static void Enable(GameManager manager)
@@ -63,7 +63,7 @@ internal static class GrdOcclusion
         if (!GPUResidentDrawer.IsInitialized())
         {
             Status = "grd-inactive";
-            Log.Warn("[GRD] GPU Resident Drawer가 동작하고 있지 않아 건너뛴다.");
+            Log.Warn("[GRD] GPU Resident Drawer is inactive. Skipping occlusion culling.");
             return;
         }
         if (GPUResidentDrawer.IsInstanceOcclusionCullingEnabled())
@@ -78,7 +78,7 @@ internal static class GrdOcclusion
         if (!Config.GrdReinitialize.Value || !RvaGuard.Check(ReinitKey, null))
         {
             Status = "asset-only";
-            Log.Warn("[GRD] 오클루전 설정값만 바꿨다. 재초기화를 하지 않아 실제로는 꺼져 있다.");
+            Log.Warn("[GRD] Updated the occlusion setting. Culling remains inactive until the drawer is reinitialized.");
             return;
         }
 
@@ -86,10 +86,10 @@ internal static class GrdOcclusion
         if (GPUResidentDrawer.IsInitialized() && GPUResidentDrawer.IsInstanceOcclusionCullingEnabled())
         {
             Status = "on";
-            Log.Info("[GRD] 오클루전 컬링 켜짐 (재초기화 후 상태 확인됨)");
+            Log.Info("[GRD] Verified that occlusion culling is active after reinitialization.");
             return;
         }
-        Log.Warn("[GRD] 재초기화 뒤에도 오클루전이 켜지지 않아 원래 설정으로 되돌린다.");
+        Log.Warn("[GRD] Occlusion culling is still inactive after reinitialization. Restoring the original setting.");
         Restore();
         Status = "failed-reverted";
         _blocked = true;
@@ -99,7 +99,7 @@ internal static class GrdOcclusion
     {
         _pending = false;
         if (!_changed) return;
-        Log.Try("GRD 오클루전 되돌리기", () =>
+        Log.Try("[GRD] Restore occlusion culling", () =>
         {
             var manager = GameManager.instance;
             if (manager == null) return;
@@ -110,7 +110,7 @@ internal static class GrdOcclusion
         });
     }
 
-    /// <summary>네이티브 크래시는 catch로 잡을 수 없으므로 표시 파일을 남기고, 10초 뒤에도 살아 있으면 지운다.</summary>
+    /// <summary>Leave a marker in case of a native crash. Remove it if the game is still running ten seconds later.</summary>
     private static void Reinitialize()
     {
         File.WriteAllText(_flagPath, DateTime.Now.ToString("O"));
@@ -122,6 +122,6 @@ internal static class GrdOcclusion
     {
         if (_clearFlagAt < 0f) return;
         _clearFlagAt = -1f;
-        Log.Try("GRD 표시 파일 삭제", () => File.Delete(_flagPath));
+        Log.Try("[GRD] Remove reinitialization marker", () => File.Delete(_flagPath));
     }
 }

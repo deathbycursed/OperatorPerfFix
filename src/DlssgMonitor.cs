@@ -9,7 +9,7 @@ using UnityEngine;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// 실패 메시지는 네이티브 DLSSFrameGenPluginD3D.dll이 직접 남긴다. 관리 코드에 후킹할 호출 지점이 없어서 Player.log에서 센다.
+/// DLSSFrameGenPluginD3D.dll logs failures directly. Count them in Player.log because there is no managed call site to hook.
 /// </summary>
 internal static class DlssgMonitor
 {
@@ -25,7 +25,7 @@ internal static class DlssgMonitor
     {
         _path = Application.consoleLogPath ?? "";
         if (File.Exists(_path)) _offset = new FileInfo(_path).Length;
-        else Log.Warn("[DLSS-G] Player.log를 찾지 못해 실패 횟수를 셀 수 없다.");
+        else Log.Warn("[DLSS-G] Could not find Player.log to count setup failures.");
     }
 
     internal static void Update()
@@ -38,9 +38,9 @@ internal static class DlssgMonitor
         if (!suppress || Failures - _handledAt < Math.Max(1, Config.DlssgFailureThreshold.Value)) return;
         _handledAt = Failures;
         if (!FrameGenManager.IsFrameGenEnabled) return;
-        // 게임도 공급자 전환에 실패하면 같은 함수로 프레임 생성을 끈다. 저장된 설정은 바뀌지 않는다.
+        // The game uses this function when switching providers fails. It preserves the saved setting.
         FrameGenManager.SetFrameGenEnabled(false);
-        Log.Warn($"[DLSS-G] 설정 실패가 {Failures}번 쌓여 프레임 생성을 껐다. 게임 메뉴에서 다시 켤 수 있다.");
+        Log.Warn($"[DLSS-G] Disabled frame generation after {Failures} setup failures. You can enable it again in the game menu.");
     }
 
     private static void Scan()
@@ -58,14 +58,14 @@ internal static class DlssgMonitor
                 int length = kept + read, from = 0;
                 for (int hit; (hit = buffer.AsSpan(from, length - from).IndexOf(Pattern)) >= 0; from += hit + Pattern.Length)
                     Interlocked.Increment(ref _failures);
-                // 두 번에 걸쳐 읽힌 메시지를 놓치지 않도록 끝부분을 남긴다.
+                // Keep the tail so the next read can match messages split across reads.
                 kept = Math.Min(length - from, Pattern.Length - 1);
                 Buffer.BlockCopy(buffer, length - kept, buffer, 0, kept);
             }
             _offset -= kept;
         }
-        catch (IOException) { /* 게임이 로그를 쓰는 중이면 다음 주기에 이어서 읽는다. */ }
-        catch (Exception e) { Log.Once("DLSS-G 로그 읽기", e); }
+        catch (IOException) { /* Retry on the next update if the game is writing to the log. */ }
+        catch (Exception e) { Log.Once("[DLSS-G] Read Player.log", e); }
         finally { Volatile.Write(ref _busy, 0); }
     }
 }

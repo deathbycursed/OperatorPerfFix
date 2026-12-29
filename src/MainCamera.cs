@@ -5,7 +5,7 @@ using UnityEngine.Rendering.HighDefinition;
 
 namespace OperatorPerfFix;
 
-/// <summary>메인 카메라의 HDRP 상태를 읽는다. HDRP가 준비되기 전에는 아무것도 부르지 않는다.</summary>
+/// <summary>Read main camera state once HDRP is ready.</summary>
 internal static class MainCamera
 {
     private static bool _allowed;
@@ -15,13 +15,13 @@ internal static class MainCamera
                  & RvaGuard.Check("HDCamera.GetOrCreate", AccessTools.Method(typeof(HDCamera), nameof(HDCamera.GetOrCreate), new[] { typeof(Camera), typeof(int) }))
                  & RvaGuard.Check("HDCamera.get_volumeStack", AccessTools.PropertyGetter(typeof(HDCamera), nameof(HDCamera.volumeStack)));
 
-    /// <summary>부팅 초기나 렌더 파이프라인을 다시 만드는 동안에는 volumeStack을 읽으면 예외가 난다.</summary>
+    /// <summary>Reading volumeStack can throw during startup or while the render pipeline is rebuilding.</summary>
     internal static bool VolumesReady
     {
         get
         {
             if (!_allowed) return false;
-            // isInitialized 접근자는 다른 메서드 6개와 코드를 공유하므로 필드를 직접 읽는다.
+            // Read the field directly because the isInitialized getter shares native code with six other methods.
             var manager = VolumeManager.instance;
             return manager != null && manager._isInitialized_k__BackingField;
         }
@@ -40,7 +40,7 @@ internal static class MainCamera
         return stack is not null;
     }
 
-    /// <summary>모드가 만든 Volume을 카메라가 보도록 레이어를 고른다.</summary>
+    /// <summary>Choose a layer visible to the camera for the mod's volume.</summary>
     internal static int VolumeLayer()
     {
         var main = Camera.main;

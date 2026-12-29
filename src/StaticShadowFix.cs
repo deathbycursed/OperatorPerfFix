@@ -14,8 +14,8 @@ using UObject = UnityEngine.Object;
 namespace OperatorPerfFix;
 
 /// <summary>
-/// 정적 표시가 빠진 환경 메시를 정적 그림자 캐스터로 바꾼다. 여러 프레임에 나눠 처리한다.
-/// 제외 대상 수집 -> 렌더러 분류 -> 움직임 관찰 -> 적용 순서다.
+/// Mark stationary environment meshes missing the static shadow caster flag. Spread the work across frames.
+/// Collect exclusions, classify renderers, watch for movement, then apply the flag.
 /// </summary>
 internal static class StaticShadowFix
 {
@@ -23,7 +23,7 @@ internal static class StaticShadowFix
 
     private readonly record struct Candidate(MeshRenderer Renderer, Transform Transform, Vector3 Position, Quaternion Rotation);
 
-    // 이 이름이 클래스나 부모 클래스 이름에 들어 있으면 그 물체와 자식 전체를 제외한다.
+    // A matching class or base class name excludes the object and all its children.
     private static readonly string[] MovingScripts =
     {
         "NetworkBehaviour", "NetworkIdentity", "Door", "Vehicle", "Elevator", "Helicopter", "Rotor", "Drone",
@@ -31,9 +31,9 @@ internal static class StaticShadowFix
         "Rotat", "Spin", "Swing", "Mover", "Moving", "Movement", "Float", "Buoy", "Boat", "Rhib", "Train", "Tween", "Cinemachine", "Rope", "Physics",
     };
 
-    private static readonly Dictionary<IntPtr, string> Blocked = new();       // Transform 네이티브 포인터 -> 제외 이유
-    private static readonly Dictionary<IntPtr, string?> Verdicts = new();     // null이면 정적으로 봐도 된다
-    private static readonly Dictionary<IntPtr, string?> ClassReasons = new(); // IL2CPP 클래스 -> 제외 이유
+    private static readonly Dictionary<IntPtr, string> Blocked = new();       // Native Transform pointer to exclusion reason.
+    private static readonly Dictionary<IntPtr, string?> Verdicts = new();     // A null verdict means the object can be treated as static.
+    private static readonly Dictionary<IntPtr, string?> ClassReasons = new(); // IL2CPP class to exclusion reason.
     private static readonly Dictionary<string, int> Skipped = new();
     private static readonly List<Candidate> Candidates = new();
     private static readonly List<MeshRenderer> Changed = new();
@@ -46,13 +46,13 @@ internal static class StaticShadowFix
     private static float _probeUntil;
     private static string[] _extraKeywords = Array.Empty<string>();
 
-    /// <summary>오버레이와 CSV에 쓰는 짧은 상태 코드.</summary>
+    /// <summary>Short status code for the overlay and CSV.</summary>
     internal static string Status { get; private set; } = "wait";
 
     internal static void Begin()
     {
         Stop();
-        // 이미 없어진 렌더러를 버린다. 살아 있는 것은 핫픽스를 끌 때 되돌려야 하므로 남긴다.
+        // Drop destroyed renderers. Keep live renderers so the original flag can be restored.
         Changed.RemoveAll(r => r.m_CachedPtr == IntPtr.Zero);
         if (!Config.FixStaticShadowCasters.Value) { Status = "off"; return; }
         if (!SceneSelected()) { Status = "scene-skip"; return; }
@@ -79,7 +79,7 @@ internal static class StaticShadowFix
     internal static void Update()
     {
         if (_phase == Phase.Idle) return;
-        if (!Log.Try("정적 그림자 보정", Step)) { Stop(); Status = "error"; }
+        if (!Log.Try("[StaticShadow] Process shadow casters", Step)) { Stop(); Status = "error"; }
     }
 
     private static void Step()
@@ -91,7 +91,7 @@ internal static class StaticShadowFix
         }
 
         int count = _phase switch { Phase.Apply => Candidates.Count, Phase.Restore => Changed.Count, _ => _items!.Length };
-        // 5fps에서 프레임당 2ms만 쓰면 몇 분이 걸리므로, 느린 프레임에서는 프레임 시간의 10%까지 쓴다.
+        // At 5 FPS, a fixed 2 ms budget can take minutes. Allow up to 10% of a slow frame.
         double budget = Math.Max(Math.Clamp(Config.StaticFixBudgetMs.Value, 0.25f, 50f), Math.Min(Time.unscaledDeltaTime * 100.0, 50.0));
         Clock.Restart();
         while (_index < count)
@@ -128,7 +128,7 @@ internal static class StaticShadowFix
                 Stop();
                 break;
             case Phase.Restore:
-                Log.Info($"[정적 그림자] {Changed.Count}개를 원래대로 되돌렸다.");
+                Log.Info($"[StaticShadow] Restored {Changed.Count} casters.");
                 Changed.Clear();
                 RequestShadowRefresh();
                 Status = "off";
@@ -157,7 +157,7 @@ internal static class StaticShadowFix
 
     private static void InspectScript(int index)
     {
-        // 스크립트는 수십만 개일 수 있어 클래스 포인터로 먼저 거르고, 제외 대상일 때만 래퍼를 만든다.
+        // Filter by class pointer before allocating wrappers for excluded scripts. A scene may have hundreds of thousands of scripts.
         IntPtr obj = Find.Pointer(_items!, index);
         if (obj == IntPtr.Zero) return;
         IntPtr klass = IL2CPP.il2cpp_object_get_class(obj);
@@ -175,7 +175,7 @@ internal static class StaticShadowFix
         {
             string name = IL2CPP.il2cpp_class_get_name_(klass) ?? "";
             if (name == nameof(MonoBehaviour)) return null;
-            // 내장 목록은 대소문자를 구분한다. 구분하지 않으면 Rope가 Property에도 걸린다.
+            // Built-in names are case-sensitive so Rope does not match Property.
             if (MovingScripts.Any(k => name.Contains(k, StringComparison.Ordinal)) ||
                 _extraKeywords.Any(k => name.Contains(k, StringComparison.OrdinalIgnoreCase))) return leaf;
         }
@@ -198,7 +198,7 @@ internal static class StaticShadowFix
         Candidates.Add(new Candidate(renderer, transform, transform.position, transform.rotation));
     }
 
-    /// <summary>자신이나 조상 중 하나라도 제외 대상이면 그 이유를 돌려준다. 형제끼리 결과를 공유한다.</summary>
+    /// <summary>Return the exclusion reason for this object or an ancestor. Share cached results between siblings.</summary>
     private static string? Verdict(Transform start)
     {
         Chain.Clear();
@@ -220,7 +220,7 @@ internal static class StaticShadowFix
     private static void Apply(Candidate c)
     {
         if (c.Renderer.m_CachedPtr == IntPtr.Zero || c.Transform.m_CachedPtr == IntPtr.Zero) return;
-        // Unity의 == 는 근사 비교라서 느린 움직임을 놓친다. 성분을 그대로 비교한다.
+        // Unity's equality operator is approximate. Compare individual components to detect slow movement.
         Vector3 p = c.Transform.position, p0 = c.Position;
         Quaternion q = c.Transform.rotation, q0 = c.Rotation;
         if (p.x != p0.x || p.y != p0.y || p.z != p0.z || q.x != q0.x || q.y != q0.y || q.z != q0.z || q.w != q0.w) { _moved++; return; }
@@ -236,13 +236,13 @@ internal static class StaticShadowFix
 
     private static void Report()
     {
-        Log.Info($"[정적 그림자] 씬 '{SceneManager.GetActiveScene().name}': 동적 캐스터 {_dynamicSeen}개 중 {_applied}개 보정, " +
-                 $"제외 {Skipped.Values.Sum()}개, 관찰 중 움직임 {_moved}개");
+        Log.Info($"[StaticShadow] Scene '{SceneManager.GetActiveScene().name}': found {_dynamicSeen} dynamic casters, corrected {_applied}, " +
+                 $"excluded {Skipped.Values.Sum()}, moved during observation {_moved}.");
         if (Skipped.Count > 0)
-            Log.Info("[정적 그림자] 제외 이유: " + string.Join(", ", Skipped.OrderByDescending(p => p.Value).Take(12).Select(p => $"{p.Key} {p.Value}")));
+            Log.Info("[StaticShadow] Exclusion reasons: " + string.Join(", ", Skipped.OrderByDescending(p => p.Value).Take(12).Select(p => $"{p.Key} {p.Value}")));
     }
 
-    /// <summary>캐시된 그림자 맵에 바뀐 분류를 반영한다.</summary>
+    /// <summary>Refresh cached shadow maps to reflect the updated caster flags.</summary>
     private static void RequestShadowRefresh()
     {
         foreach (var updater in Find.All<OnDemandShadowMapUpdate>())
