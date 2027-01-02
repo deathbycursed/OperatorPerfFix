@@ -7,7 +7,7 @@ using OperatorPerfFix;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-[assembly: MelonInfo(typeof(PerfFixMod), "OperatorPerfFix", "0.2.2", "deathbycursed")]
+[assembly: MelonInfo(typeof(PerfFixMod), "OperatorPerfFix", "0.2.4", "deathbycursed")]
 [assembly: MelonGame("VECTOR INTERACTIVE", "OPERATOR")]
 [assembly: HarmonyDontPatchAll]
 
@@ -90,12 +90,12 @@ public sealed class PerfFixMod : MelonMod
         Config.Init();
         Log.Try("[PresentWait] Initialize Alt-Tab fix", PresentWaitFix.Init);
         Hotfixes.Init();
-        HdrpPasses.Init();
         string dataDir = Path.Combine(MelonEnvironment.UserDataDirectory, "OperatorPerfFix");
         Directory.CreateDirectory(dataDir);
         Telemetry.Init(dataDir);
         if (Config.HangLogEnabled.Value)
             Log.Try("[HangLog] Start logger", () => _hangLog = new HangLog(dataDir, Math.Clamp(Config.HangLogHitchMs.Value, 0, 10000), Math.Clamp(Config.HangLogStallSeconds.Value, 3, 120) * 1000, 3));
+        Log.Try("[HDRP] Install camera hook", () => HdrpPasses.Init(HarmonyInstance));
         Log.Try("[Patch] Install quality hooks", () => QualityClamps.Install(HarmonyInstance));
         Log.Try("[HDRP] Initialize main camera", MainCamera.Init);
         Log.Try("[GRD] Initialize occlusion culling", () => GrdOcclusion.Init(dataDir));

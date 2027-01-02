@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using HarmonyLib;
 using Il2CppHTraceSSGI.Scripts;
 using Il2CppInterop.Runtime;
 using Il2CppIPGames.HTraceAO.Runtime.HDRP;
@@ -8,6 +10,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 using CameraSettings = Il2Cpp.CameraSettings;
+using PlayMenu = Il2Cpp.PlayMenu;
 
 namespace OperatorPerfFix;
 
@@ -57,8 +60,11 @@ internal static class HdrpPasses
     private static Pass[] _off = Array.Empty<Pass>();
     private static float _next, _verifyAt = -1f;
 
-    // Search the scene only when the active cameras change or the rescan interval elapses.
+    // Scan when applying the profile and after scene loads. OnEnable tracks new cameras.
+    // If the hook fails, fall back to checking the active camera set and scanning every ten seconds.
+    // PlayMenu provides the AO component if it appears after the scan.
     private const float RescanSeconds = 10f;
+    private static bool _hooked, _rescan;
     private static List<HDAdditionalCameraData> _cameraList = new();
     private static List<HTraceSSGI> _ssgiList = new();
     private static List<HTraceAO> _aoList = new();
@@ -80,7 +86,32 @@ internal static class HdrpPasses
     /// <summary>Passes currently disabled, for the overlay and CSV.</summary>
     internal static string Status => (_off.Length == 0 ? "none" : string.Join(",", _off.Select(p => p.Code))) + (ProfileOn ? " profile:on" : "");
 
-    internal static void Init() => ProfileOn = Config.HdrpProfileOnStart.Value;
+    internal static void Init(HarmonyLib.Harmony harmony)
+    {
+        ProfileOn = Config.HdrpProfileOnStart.Value;
+        _hooked = RvaGuard.Patch(harmony, "HDAdditionalCameraData.OnEnable",
+            AccessTools.Method(typeof(HDAdditionalCameraData), nameof(HDAdditionalCameraData.OnEnable)),
+            postfix: AccessTools.Method(typeof(HdrpPasses), nameof(CameraEnabled)));
+    }
+
+    /// <summary>Register the camera here and change its settings on the next update.</summary>
+    private static void CameraEnabled(HDAdditionalCameraData __instance)
+    {
+        if (_off.Length == 0) return;
+        Log.Try("[HDRP] Register camera", () =>
+        {
+            IntPtr key = __instance.m_CachedPtr;
+            bool known = false;
+            for (int i = _cameraList.Count - 1; i >= 0; i--)
+            {
+                IntPtr other = _cameraList[i].m_CachedPtr;
+                if (other == IntPtr.Zero) _cameraList.RemoveAt(i);
+                else if (other == key) known = true;
+            }
+            if (!known) _cameraList.Add(__instance);
+            _next = 0f;
+        });
+    }
 
     internal static void ToggleProfile()
     {
@@ -107,7 +138,8 @@ internal static class HdrpPasses
             Log.Info($"[HDRP] Disabled passes: {Status}");
         }
         _fields = _off.SelectMany(p => p.Fields).ToArray();
-        _next = _rescanAt = 0f;
+        _next = 0f;
+        _rescan = true;
         _verifyAt = _off.Length > 0 ? Time.unscaledTime + 3f : -1f;
     }
 
@@ -129,15 +161,8 @@ internal static class HdrpPasses
         if (_off.Length == 0 || Time.unscaledTime < _next) return;
         _next = Time.unscaledTime + 0.5f; // Check for new cameras and reapply settings the game has reset.
 
-        long set = CameraSet();
-        if (set != _cameraSet || Time.unscaledTime >= _rescanAt)
-        {
-            _cameraSet = set;
-            _rescanAt = Time.unscaledTime + RescanSeconds;
-            _cameraList = Find.All<HDAdditionalCameraData>();
-            _ssgiList = IsOff("ssgi") ? Find.All<HTraceSSGI>() : new();
-            _aoList = IsOff("ao") ? Find.All<HTraceAO>() : new();
-        }
+        if (_rescan || (!_hooked && CamerasChanged())) Rescan();
+        if (IsOff("ao")) AddMenuAo();
         foreach (var data in _cameraList)
             if (data.m_CachedPtr != IntPtr.Zero) Enforce(data);
         DisableAll(_ssgiList);
@@ -146,6 +171,38 @@ internal static class HdrpPasses
 
         if (_verifyAt < 0f || Time.unscaledTime < _verifyAt) return;
         if (Verify()) _verifyAt = -1f;
+    }
+
+    private static void Rescan()
+    {
+        long started = Stopwatch.GetTimestamp();
+        _rescan = false;
+        _cameraList = Find.All<HDAdditionalCameraData>();
+        _ssgiList = IsOff("ssgi") ? Find.All<HTraceSSGI>() : new();
+        _aoList = IsOff("ao") ? Find.All<HTraceAO>() : new();
+        double ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+        if (_hooked) Log.Info($"[HDRP] Scene scan took {ms:0.0} ms. Cameras {_cameraList.Count}, SSGI {_ssgiList.Count}, AO {_aoList.Count}");
+    }
+
+    private static bool CamerasChanged()
+    {
+        long set = CameraSet();
+        if (set == _cameraSet && Time.unscaledTime < _rescanAt) return false;
+        _cameraSet = set;
+        _rescanAt = Time.unscaledTime + RescanSeconds;
+        return true;
+    }
+
+    /// <summary>The player menu can create its AO component after the scene scan.</summary>
+    private static void AddMenuAo()
+    {
+        var menu = PlayMenu.singleton;
+        if (menu is null || menu.m_CachedPtr == IntPtr.Zero) return;
+        var ao = menu.htraceAO;
+        if (ao is null || ao.m_CachedPtr == IntPtr.Zero) return;
+        foreach (var known in _aoList)
+            if (known.m_CachedPtr == ao.m_CachedPtr) return;
+        _aoList.Add(ao);
     }
 
     private static void Enforce(HDAdditionalCameraData data)

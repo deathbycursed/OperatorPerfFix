@@ -1,13 +1,14 @@
 # OperatorPerfFix
 
-v0.2.2 is an unofficial MelonLoader mod for OPERATOR v0.10.0.4595 (Unity 6000.7.1f1).
+v0.2.4 is an unofficial MelonLoader mod for OPERATOR v0.10.0.4595 (Unity 6000.7.1f1).
 
 > **Disclaimer:** This mod is full of AI slop. If you don't know what's going on, neither do I. Unofficial third-party mod, not affiliated with Vector Interactive. Use at your own risk.
 
-## What's New in v0.2.2
+## What's New in v0.2.4
 
-- With F11 active, the profile now reuses its camera and effect lists between checks. It rescans the scene when the active cameras change or every 10 s, eliminating the full-scene search every 0.5 s. Shadow volumes are rescanned every 10 s, or sooner if the camera's shadow distance exceeds the cap or cannot be read.
-- All MelonLoader console messages and configuration descriptions are now in English.
+- **F11 camera updates.** Enabling the HDRP profile or loading a map scans the scene once. After that, the mod tracks new cameras through `HDAdditionalCameraData.OnEnable`. Switching to a scope no longer triggers a full scene scan when the hook is active.
+- **Fallback.** If the hook is unavailable, the mod uses the v0.2.2 behavior and rescans when the active cameras change or after ten seconds. Shadow distance checks run separately.
+- **Diagnostics.** The log reports the HDRP scan duration and unusually slow shadow volume scans.
 - The optional hitch and hang logger defaults to `HangLog = false`. To enable it, set `HangLog = true` under `[OperatorPerfFix]` in `UserData/MelonPreferences.cfg` and restart the game. It writes `UserData/OperatorPerfFix/hang.log` and can save a stack-only minidump in that folder when a stall lasts 8 s or longer (up to three dumps per session). **Keep `.dmp` files private.** Thread stacks can contain personal data.
 
 ## What it fixes
@@ -17,7 +18,7 @@ v0.2.2 is an unofficial MelonLoader mod for OPERATOR v0.10.0.4595 (Unity 6000.7.
 
 ## Measured results
 
-Measured on an RTX 5070 12GB with DirectX 11. Each pair shows the same map with the fixes off and then with both the F9 hotfix and F11 profile on.
+These results come from earlier tests on an RTX 5070 12GB with DirectX 11. They measure the combined fixes. Each pair shows the same map with the fixes off and then with both the F9 hotfix and F11 profile on.
 
 ![Logar Province Day Before/After](docs/perffix_thumbnail_logar.png)
 
@@ -41,7 +42,7 @@ Measured on an RTX 5070 12GB with DirectX 11. Each pair shows the same map with 
 
 1. Install [MelonLoader v0.7.5](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.5) for OPERATOR.
 2. Before the first launch, get the metadata v112-capable `Cpp2IL-net9-win-x64.zip` from [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) at commit [`aa09dc95`](https://github.com/SamboyCoding/Cpp2IL/commit/aa09dc95) or newer. Keep the ZIP intact and place it in the game folder as `MelonLoader\Dependencies\Il2CppAssemblyGenerator\Cpp2IL_2022.1.0-pre-release.22.zip`.
-3. Download `OperatorPerfFix.dll` from the [v0.2.2 release](https://github.com/deathbycursed/OperatorPerfFix/releases/tag/v0.2.2), close the game, and place the DLL in `<OPERATOR>\Mods\`. To upgrade, replace the existing DLL in that folder. Launch the game.
+3. Download `OperatorPerfFix.dll` from the [v0.2.4 release](https://github.com/deathbycursed/OperatorPerfFix/releases/tag/v0.2.4), close the game, and place the DLL in `<OPERATOR>\Mods\`. To upgrade, replace the existing DLL in that folder. Launch the game.
 
 ## Build from source
 

@@ -1,9 +1,10 @@
 # Source: operator_analysis/moonshot_graphify/rva_map.tsv (GameAssembly.dll SHA-256 2a70d115e2ebe0c43ea4e6411df648b543b3bb8f2a85945437bbff8e6da64da5)
-# GPUResidentDrawer rows come from MelonLoader/Il2CppAssemblies/MethodAddressToToken.db because rva_map covers only Assembly-CSharp. A token of 0 skips token comparison.
+# Engine targets were verified against the installed game. A token of 0 skips token comparison.
 token	rva	bodies_sharing_rva	method	use
 0x60010a2	0xa65350	1	GameManager.ApplyFoliageQuality	patch
 0x60010c7	0xa72340	1	GameManager.ToggleOcclusionCullingGPURD	call
 0x6001a72	0xb54c10	1	DirectionalLightResolution.SetShadowResolution	patch
+0x60012b2	0x45ea4d0	1	HDAdditionalCameraData.OnEnable	patch
 0x6001aad	0xb7f3e0	1	OnDemandShadowMapUpdate.SetVideoShadowQuality	patch
 0x6001b5c	0xb72880	1	CameraSettings.SetMaxLod	patch
 0x6001bf6	0xb882a0	1	TerrainQualitySwitch.SetTerrainQuality	patch

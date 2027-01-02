@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -42,6 +43,8 @@ internal static class ShadowDistance
         _misses = 0;
     }
 
+    private static double _slowest;
+
     internal static void Restore()
     {
         _active = Verified = false;
@@ -67,7 +70,14 @@ internal static class ShadowDistance
         if (!(actual <= cap) || Time.unscaledTime >= _scanAt)
         {
             _scanAt = Time.unscaledTime + 10f;
+            long started = Stopwatch.GetTimestamp();
             changed = ClampVolumes(cap);
+            double ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+            if (ms > _slowest * 1.5)
+            {
+                _slowest = ms;
+                Log.Info($"[Shadow] Volume scan took {ms:0.0} ms.");
+            }
         }
         if (float.IsNaN(actual)) return; // No camera during loading. Retry on the next update.
 
