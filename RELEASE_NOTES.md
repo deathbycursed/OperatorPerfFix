@@ -1,8 +1,29 @@
-# OperatorPerfFix v0.2.4 for MelonLoader
+# OperatorPerfFix v0.2.4 · MelonLoader
 
-For OPERATOR v0.10.0.4595 with MelonLoader v0.7.5. Close the game and replace `Mods/OperatorPerfFix.dll`. Keep your existing settings. See the [installation instructions](https://github.com/deathbycursed/OperatorPerfFix#installation) for first-time setup.
+Changes since [v0.2.2](https://github.com/deathbycursed/OperatorPerfFix/releases/tag/v0.2.2) for OPERATOR v0.10.0.4595.
 
-- **F11 camera updates.** Enabling the HDRP profile or loading a map scans the scene once. After that, the mod tracks new cameras through `HDAdditionalCameraData.OnEnable`. Switching to a scope no longer triggers a full scene scan when the hook is active.
-- **Fallback.** If the hook is unavailable, the mod uses the v0.2.2 behavior and rescans when the active cameras change or after ten seconds. Shadow distance checks run separately.
-- **Diagnostics.** The log reports the HDRP scan duration and unusually slow shadow volume scans.
-- The optional hitch and hang logger defaults to `HangLog = false`. To enable it, set `HangLog = true` under `[OperatorPerfFix]` in `UserData/MelonPreferences.cfg` and restart the game. It writes `UserData/OperatorPerfFix/hang.log` and can save a stack-only minidump in that folder when a stall lasts 8 s or longer (up to three dumps per session). **Keep `.dmp` files private.** Thread stacks can contain personal data.
+**Switching to a scope no longer triggers a full HDRP scene scan when the new camera hook is active.** This change targets short frame-time spikes while using the F11 performance profile.
+
+## What changed
+
+| Trigger | v0.2.2 | v0.2.4 with the camera hook active |
+| --- | --- | --- |
+| Enable the profile or load a map | Scan the scene for cameras and effects | Scan once when the profile is applied |
+| Activate a camera, for example by aiming through a scope | Rescan the scene when the active camera set changes | Register the camera and apply the profile on the next update |
+| Keep the profile active for ten seconds | Repeat the HDRP scene scan | Reuse the existing lists |
+
+The mod also picks up the player menu’s HTraceAO component if it appears after the initial scan. This keeps ambient occlusion disabled when your profile requests it.
+
+## Compatibility and diagnostics
+
+- **Automatic fallback.** If the game version check fails for `HDAdditionalCameraData.OnEnable` or the hook cannot be installed, the mod returns to the v0.2.2 scan schedule. Keep `StrictRvaCheck = true`.
+- **Scan timing.** Look for `[HDRP] Scene scan took` in the MelonLoader log to see the duration and the numbers of cameras and effects found. The mod also logs unusually slow shadow volume scans under `[Shadow]`.
+- **Shadow distance.** Shadow volumes still have their own ten-second scan. The mod can check them sooner if the camera’s shadow distance exceeds the cap or cannot be read.
+
+## Upgrading from v0.2.2
+
+Close OPERATOR and replace `Mods/OperatorPerfFix.dll`. Keep your existing `[OperatorPerfFix]` settings in `UserData/MelonPreferences.cfg`. No new key bindings are required.
+
+The F9 hotfix starts enabled by default. Press F11 to toggle the HDRP profile and F10 to check frame times. The Alt-Tab fix is unchanged. The optional hang logger still defaults to `HangLog = false`.
+
+[First-time installation for MelonLoader v0.7.5](https://github.com/deathbycursed/OperatorPerfFix#installation)
