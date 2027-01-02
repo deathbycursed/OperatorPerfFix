@@ -3,7 +3,12 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <TargetFramework>net6.0</TargetFramework>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <Loader Condition="'$(Loader)' == ''">MelonLoader</Loader>
     <AssemblyName>OperatorPerfFix</AssemblyName>
+    <AssemblyName Condition="'$(Loader)' == 'BepInEx'">OperatorPerfFix.BepInEx</AssemblyName>
+    <DefineConstants Condition="'$(Loader)' == 'BepInEx'">$(DefineConstants);BEPINEX</DefineConstants>
+    <OutputPath>bin\$(Configuration)\$(Loader)\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\$(Loader)\</IntermediateOutputPath>
     <RootNamespace>OperatorPerfFix</RootNamespace>
     <Version>0.2.4</Version>
     <LangVersion>latest</LangVersion>
@@ -11,22 +16,40 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <GameDir Condition="'$(GameDir)' == ''">D:\SteamLibrary\steamapps\common\OPERATOR</GameDir>
-    <MelonDir>$(GameDir)\MelonLoader\net6</MelonDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Loader)' == 'BepInEx'">
+    <CoreDir>$(GameDir)\BepInEx\core</CoreDir>
+    <InteropDir>$(GameDir)\BepInEx\interop</InteropDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Loader)' == 'MelonLoader'">
+    <InteropPrefix>Il2Cpp</InteropPrefix>
+    <CoreDir>$(GameDir)\MelonLoader\net6</CoreDir>
     <InteropDir>$(GameDir)\MelonLoader\Il2CppAssemblies</InteropDir>
   </PropertyGroup>
 
   <ItemGroup>
-    <MelonRef Include="MelonLoader;0Harmony;Il2CppInterop.Runtime;Il2CppInterop.Common" />
-    <InteropRef Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppSystem.Core;Il2CppMirror;Il2CppBRGInstancedRenderer;Il2CppTND.FrameGen.Runtime.Core;Il2CppHTraceAO.Runtime;Il2CppHTraceSSGI" />
+    <LoaderRef Condition="'$(Loader)' == 'MelonLoader'" Include="MelonLoader" />
+    <LoaderRef Condition="'$(Loader)' == 'BepInEx'" Include="BepInEx.Core;BepInEx.Unity.IL2CPP" />
+    <LoaderRef Include="0Harmony;Il2CppInterop.Runtime;Il2CppInterop.Common" />
+    <InteropRef Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppSystem.Core;$(InteropPrefix)Mirror;$(InteropPrefix)BRGInstancedRenderer;$(InteropPrefix)TND.FrameGen.Runtime.Core;$(InteropPrefix)HTraceAO.Runtime;$(InteropPrefix)HTraceSSGI" />
     <InteropRef Include="UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule;UnityEngine.UICommonModule" />
     <InteropRef Include="UnityEngine.PhysicsModule;UnityEngine.AnimationModule;UnityEngine.DirectorModule;Unity.InputSystem" />
     <InteropRef Include="Unity.RenderPipelines.Core.Runtime;Unity.RenderPipelines.GPUDriven.Runtime;Unity.RenderPipelines.HighDefinition.Runtime" />
-    <Reference Include="@(MelonRef)" HintPath="$(MelonDir)\%(Identity).dll" Private="false" />
+    <Reference Include="@(LoaderRef)" HintPath="$(CoreDir)\%(Identity).dll" Private="false" />
     <Reference Include="@(InteropRef)" HintPath="$(InteropDir)\%(Identity).dll" Private="false" />
     <EmbeddedResource Include="Resources\rva_targets.tsv" LogicalName="rva_targets.tsv" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(Loader)' != 'BepInEx'">
+    <Compile Remove="Plugin.cs;LegacySettings.cs" />
+  </ItemGroup>
+
+  <Target Name="CopyNamedRelease" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(MSBuildProjectDirectory)\bin\$(Configuration)\packages\$(MSBuildProjectName).$(Loader).dll" />
+  </Target>
+
   <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="!Exists('$(InteropDir)\Assembly-CSharp.dll')" Text="Assembly-CSharp.dll is missing from $(InteropDir). Launch the game once with MelonLoader or set -p:GameDir to the game install path." />
+    <Error Condition="'$(Loader)' != 'MelonLoader' and '$(Loader)' != 'BepInEx'" Text="Set Loader to MelonLoader or BepInEx." />
+    <Error Condition="!Exists('$(InteropDir)\Assembly-CSharp.dll')" Text="Assembly-CSharp.dll is missing from $(InteropDir). Launch the game once with $(Loader) or set -p:GameDir to the game install path." />
   </Target>
 </Project>

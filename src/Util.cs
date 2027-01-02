@@ -2,7 +2,11 @@ using System;
 using System.Collections.Generic;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+#if BEPINEX
+using BepInEx.Logging;
+#else
 using MelonLoader;
+#endif
 using UnityEngine;
 using UObject = UnityEngine.Object;
 
@@ -11,17 +15,28 @@ namespace OperatorPerfFix;
 internal static class Log
 {
     private static readonly HashSet<string> Seen = new();
+#if BEPINEX
+    internal static ManualLogSource Out = null!;
+
+    internal static void Info(string text) => Out.LogInfo(text);
+    internal static void Warn(string text) => Out.LogWarning(text);
+#else
     internal static MelonLogger.Instance Out = null!;
 
     internal static void Info(string text) => Out.Msg(text);
     internal static void Warn(string text) => Out.Warning(text);
+#endif
 
     /// <summary>Log only the first failure at each call site, even if it fails every frame.</summary>
     internal static void Once(string where, Exception e)
     {
         bool first;
         lock (Seen) first = Seen.Add(where);
+#if BEPINEX
+        if (first) Out.LogError($"{where} failed (subsequent errors suppressed): {e}");
+#else
         if (first) Out.Error($"{where} failed (subsequent errors suppressed): {e}");
+#endif
     }
 
     internal static bool Try(string where, Action action)

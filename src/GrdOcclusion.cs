@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using HarmonyLib;
+#if !BEPINEX
 using Il2Cpp;
+#endif
 using UnityEngine;
 using UnityEngine.Rendering;
 

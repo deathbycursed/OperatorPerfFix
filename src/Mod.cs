@@ -1,15 +1,24 @@
 using System;
 using System.IO;
+#if BEPINEX
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using HarmonyLib;
+#else
 using Il2Cpp;
 using MelonLoader;
 using MelonLoader.Utils;
+#endif
 using OperatorPerfFix;
 using UnityEngine;
 using UnityEngine.InputSystem;
+#if !BEPINEX
 
 [assembly: MelonInfo(typeof(PerfFixMod), "OperatorPerfFix", "0.2.4", "deathbycursed")]
 [assembly: MelonGame("VECTOR INTERACTIVE", "OPERATOR")]
 [assembly: HarmonyDontPatchAll]
+#endif
 
 namespace OperatorPerfFix;
 
@@ -79,43 +88,77 @@ internal static class Hotfixes
     }
 }
 
+#if BEPINEX
+internal sealed class PerfFixMod
+{
+    private readonly Harmony harmony = new(Plugin.Id);
+#else
 public sealed class PerfFixMod : MelonMod
 {
+#endif
     private bool _useInputSystem;
     private HangLog? _hangLog;
 
+#if BEPINEX
+    internal void Initialize(ConfigFile settings, ManualLogSource logger)
+    {
+        Log.Out = logger;
+        Config.Init(settings);
+#else
     public override void OnInitializeMelon()
     {
         Log.Out = LoggerInstance;
         Config.Init();
+#endif
         Log.Try("[PresentWait] Initialize Alt-Tab fix", PresentWaitFix.Init);
         Hotfixes.Init();
+#if BEPINEX
+        string dataDir = Path.Combine(Paths.BepInExRootPath, "OperatorPerfFix");
+#else
         string dataDir = Path.Combine(MelonEnvironment.UserDataDirectory, "OperatorPerfFix");
+#endif
         Directory.CreateDirectory(dataDir);
         Telemetry.Init(dataDir);
         if (Config.HangLogEnabled.Value)
             Log.Try("[HangLog] Start logger", () => _hangLog = new HangLog(dataDir, Math.Clamp(Config.HangLogHitchMs.Value, 0, 10000), Math.Clamp(Config.HangLogStallSeconds.Value, 3, 120) * 1000, 3));
+#if BEPINEX
+        Log.Try("[HDRP] Install camera hook", () => HdrpPasses.Init(harmony));
+        Log.Try("[Patch] Install quality hooks", () => QualityClamps.Install(harmony));
+#else
         Log.Try("[HDRP] Install camera hook", () => HdrpPasses.Init(HarmonyInstance));
         Log.Try("[Patch] Install quality hooks", () => QualityClamps.Install(HarmonyInstance));
+#endif
         Log.Try("[HDRP] Initialize main camera", MainCamera.Init);
         Log.Try("[GRD] Initialize occlusion culling", () => GrdOcclusion.Init(dataDir));
         Log.Info($"[RVA] Passed {RvaGuard.Passed}, skipped {RvaGuard.Rejected} (StrictRvaCheck={Config.StrictRvaCheck.Value})");
         Log.Info($"[Hotfix] {Config.TelemetryKey}: telemetry, {Config.HdrpProfileKey}: HDRP profile, {Config.HotfixKey}: hotfixes (currently {(Hotfixes.Active ? "on" : "off")})");
     }
 
+#if BEPINEX
+    internal void Start()
+#else
     public override void OnLateInitializeMelon()
+#endif
     {
         Log.Try("[DLSS-G] Initialize monitor", DlssgMonitor.Init);
         if (Config.TelemetryOnStart.Value) Log.Try("[Telemetry] Start telemetry", Telemetry.Toggle);
     }
 
+#if BEPINEX
+    internal void OnSceneWasLoaded(string sceneName)
+#else
     public override void OnSceneWasLoaded(int buildIndex, string sceneName)
+#endif
     {
         _hangLog?.Scene(sceneName);
         Hotfixes.Schedule();
     }
 
+#if BEPINEX
+    internal void OnUpdate()
+#else
     public override void OnUpdate()
+#endif
     {
         _hangLog?.Beat();
         if (KeyPressed(Config.TelemetryKey)) Log.Try("[Telemetry] Toggle telemetry", Telemetry.Toggle);
@@ -126,9 +169,15 @@ public sealed class PerfFixMod : MelonMod
         Log.Try("[Telemetry] Update telemetry", Telemetry.Update);
     }
 
+#if BEPINEX
+    internal void OnGUI() => Log.Try("[Telemetry] Draw overlay", Telemetry.Draw);
+
+    internal void OnApplicationQuit()
+#else
     public override void OnGUI() => Log.Try("[Telemetry] Draw overlay", Telemetry.Draw);
 
     public override void OnApplicationQuit()
+#endif
     {
         _hangLog?.Dispose();
         _hangLog = null;
@@ -136,7 +185,17 @@ public sealed class PerfFixMod : MelonMod
         Telemetry.Stop();
     }
 
+#if BEPINEX
+    internal void Shutdown(bool quitting)
+    {
+        Log.Try("[PerfFix] Stop diagnostics", OnApplicationQuit);
+        if (!quitting && Hotfixes.Active) Log.Try("[PerfFix] Restore settings", Hotfixes.Toggle);
+        Log.Try("[Patch] Remove hooks", harmony.UnpatchSelf);
+        Log.Try("[PresentWait] Restore original wait", PresentWaitFix.Restore);
+    }
+#else
     public override void OnDeinitializeMelon() => Log.Try("[PresentWait] Restore original wait", PresentWaitFix.Restore);
+#endif
 
     private bool KeyPressed(KeyCode key) => RawKeyPressed(key) && !InputBlocked();
 

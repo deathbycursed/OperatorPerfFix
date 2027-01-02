@@ -3,7 +3,11 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+#if BEPINEX
+using TND.FrameGen;
+#else
 using Il2CppTND.FrameGen;
+#endif
 using UnityEngine;
 
 namespace OperatorPerfFix;

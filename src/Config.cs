@@ -1,14 +1,39 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+#if BEPINEX
+using BepInEx.Configuration;
+#else
 using MelonLoader;
+#endif
 using UnityEngine;
 
 namespace OperatorPerfFix;
 
+#if BEPINEX
+/// <summary>The [OperatorPerfFix] section of the BepInEx plugin configuration.</summary>
+#else
 /// <summary>The [OperatorPerfFix] section of UserData/MelonPreferences.cfg.</summary>
+#endif
 internal static class Config
 {
+#if BEPINEX
+    private static ConfigFile _cat = null!;
+
+    internal static ConfigEntry<bool> MasterEnabled = null!, StrictRvaCheck = null!, TelemetryOnStart = null!;
+    internal static ConfigEntry<bool> FixStaticShadowCasters = null!, EnableGrdOcclusionCulling = null!, GrdReinitialize = null!;
+    internal static ConfigEntry<bool> ClampShadowQuality = null!, ClampLodBias = null!, ClampTerrainTessellation = null!, SuppressDlssgSpam = null!;
+    internal static ConfigEntry<bool> FixAltTabPresentDeadlock = null!;
+    internal static ConfigEntry<int> PresentWaitTimeoutMs = null!, HangLogHitchMs = null!, HangLogStallSeconds = null!;
+    internal static ConfigEntry<bool> HangLogEnabled = null!;
+    internal static ConfigEntry<string> StaticFixScenes = null!, StaticFixExtraExclusions = null!;
+    internal static ConfigEntry<float> SceneApplyDelay = null!, StaticFixProbeSeconds = null!, StaticFixBudgetMs = null!;
+    internal static ConfigEntry<float> MaxShadowDistance = null!, MaxLodBiasEntry = null!, FoliageDensityScaleEntry = null!;
+    internal static ConfigEntry<int> MaxShadowQuality = null!, MaxSunShadowResolution = null!, MaxTerrainQuality = null!, DlssgFailureThreshold = null!;
+    internal static ConfigEntry<bool> HdrpProfileOnStart = null!;
+    private static ConfigEntry<string> _telemetryKey = null!, _hotfixKey = null!, _profileKey = null!, _profilePasses = null!;
+    private static readonly Dictionary<string, ConfigEntry<string>> PassModes = new();
+#else
     private static MelonPreferences_Category _cat = null!;
 
     internal static MelonPreferences_Entry<bool> MasterEnabled = null!, StrictRvaCheck = null!, TelemetryOnStart = null!;
@@ -24,6 +49,7 @@ internal static class Config
     internal static MelonPreferences_Entry<bool> HdrpProfileOnStart = null!;
     private static MelonPreferences_Entry<string> _telemetryKey = null!, _hotfixKey = null!, _profileKey = null!, _profilePasses = null!;
     private static readonly Dictionary<string, MelonPreferences_Entry<string>> PassModes = new();
+#endif
 
     internal static KeyCode TelemetryKey { get; private set; } = KeyCode.F10;
     internal static KeyCode HotfixKey { get; private set; } = KeyCode.F9;
@@ -34,9 +60,16 @@ internal static class Config
     internal static float LodBiasCap => Math.Clamp(MaxLodBiasEntry.Value, 0.5f, 2f);
     internal static float FoliageScale => Math.Clamp(FoliageDensityScaleEntry.Value, 0f, 1f);
 
+#if BEPINEX
+    internal static void Init(ConfigFile file)
+    {
+        _cat = file;
+        _cat.SaveOnConfigSet = false;
+#else
     internal static void Init()
     {
         _cat = MelonPreferences.CreateCategory("OperatorPerfFix", "OPERATOR Perf Fix");
+#endif
         _telemetryKey = Add("TelemetryKey", "F10", "Key for toggling the telemetry overlay and CSV logging (UnityEngine.KeyCode name).");
         _hotfixKey = Add("HotfixKey", "F9", "Key for toggling all hotfixes. Enabling them reloads this file.");
         TelemetryOnStart = Add("TelemetryOnStart", false, "Enable telemetry when the game starts.");
@@ -47,7 +80,11 @@ internal static class Config
         FixAltTabPresentDeadlock = Add("FixAltTabPresentDeadlock", true, "Prevent an indefinite DX11 presentation wait after Alt-Tab. Restart the game after changing this setting.");
         PresentWaitTimeoutMs = Add("PresentWaitTimeoutMs", 1000, "Maximum presentation wait in milliseconds (100 to 10000). Restart the game after changing this setting.");
 
+#if BEPINEX
+        HangLogEnabled = Add("HangLog", false, "Log hitches and stalls to BepInEx/OperatorPerfFix/hang.log and write stack minidumps for stalls. Keep dumps private. Restart the game after changing this setting.");
+#else
         HangLogEnabled = Add("HangLog", false, "Log hitches and stalls to UserData/OperatorPerfFix/hang.log and write stack minidumps for stalls. Keep dumps private. Restart the game after changing this setting.");
+#endif
         HangLogHitchMs = Add("HangLogHitchMs", 250, "Frame duration threshold for logging hitches, in milliseconds. Set to 0 to log only stalls. Restart the game after changing this setting.");
         HangLogStallSeconds = Add("HangLogStallSeconds", 8, "Seconds without a frame before the logger writes a stall dump (3 to 120). Restart the game after changing this setting.");
 
@@ -82,13 +119,24 @@ internal static class Config
         foreach (var pass in HdrpPasses.All)
             PassModes[pass.Name] = Add("Hdrp_" + pass.Name, "Preserve", pass.Description + ". Preserve uses the game setting. ForceOff keeps the pass disabled.");
 
+#if BEPINEX
+        LegacySettings.Import(_cat, Log.Out);
+        _cat.SaveOnConfigSet = true;
+        _cat.Save();
+        Validate();
+#else
         Validate();
         _cat.SaveToFile(false);
+#endif
     }
 
     internal static void Reload()
     {
+#if BEPINEX
+        _cat.Reload();
+#else
         _cat.LoadFromFile(false);
+#endif
         Validate();
     }
 
@@ -100,15 +148,24 @@ internal static class Config
 
     private static bool Same(string a, string b) => string.Equals(a.Trim(), b, StringComparison.OrdinalIgnoreCase);
 
+#if BEPINEX
+    private static ConfigEntry<T> Add<T>(string id, T value, string description) =>
+        _cat.Bind("OperatorPerfFix", id, value, description);
+#else
     private static MelonPreferences_Entry<T> Add<T>(string id, T value, string description) =>
         _cat.CreateEntry(id, value, id, description, false, false, null);
+#endif
 
     /// <summary>Warn about unrecognized settings.</summary>
     private static void Validate()
     {
         foreach (var entry in PassModes.Values)
             if (!Same(entry.Value, "ForceOff") && !Same(entry.Value, "Preserve"))
+#if BEPINEX
+                Log.Warn($"[Config] Unknown value '{entry.Value}' for {entry.Definition.Key}. Using Preserve.");
+#else
                 Log.Warn($"[Config] Unknown value '{entry.Value}' for {entry.Identifier}. Using Preserve.");
+#endif
         foreach (var name in ProfileNames())
             if (!HdrpPasses.All.Any(p => Same(name, p.Name)))
                 Log.Warn($"[Config] Ignoring unknown pass '{name}' in HdrpProfilePasses.");
@@ -118,11 +175,19 @@ internal static class Config
         HdrpProfileKey = Parse(_profileKey, KeyCode.F11);
     }
 
+#if BEPINEX
+    private static KeyCode Parse(ConfigEntry<string> entry, KeyCode fallback)
+#else
     private static KeyCode Parse(MelonPreferences_Entry<string> entry, KeyCode fallback)
+#endif
     {
         if (Enum.TryParse(entry.Value, true, out KeyCode key) && Enum.IsDefined(typeof(KeyCode), key))
             return key;
+#if BEPINEX
+        Log.Warn($"[Config] Unknown key '{entry.Value}' for {entry.Definition.Key}. Using {fallback}.");
+#else
         Log.Warn($"[Config] Unknown key '{entry.Value}' for {entry.Identifier}. Using {fallback}.");
+#endif
         return fallback;
     }
 }

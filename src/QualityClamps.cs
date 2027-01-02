@@ -1,7 +1,9 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+#if !BEPINEX
 using Il2Cpp;
+#endif
 using UnityEngine;
 
 namespace OperatorPerfFix;

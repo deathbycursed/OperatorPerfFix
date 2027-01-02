@@ -3,14 +3,22 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
-using Il2CppHTraceSSGI.Scripts;
+#if BEPINEX
+using SsgiEffect = HTraceSSGI.Scripts.HTraceSSGI;
+using Il2CppInterop.Runtime;
+using IPGames.HTraceAO.Runtime.HDRP;
+#else
+using SsgiEffect = Il2CppHTraceSSGI.Scripts.HTraceSSGI;
 using Il2CppInterop.Runtime;
 using Il2CppIPGames.HTraceAO.Runtime.HDRP;
+#endif
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
+#if !BEPINEX
 using CameraSettings = Il2Cpp.CameraSettings;
 using PlayMenu = Il2Cpp.PlayMenu;
+#endif
 
 namespace OperatorPerfFix;
 
@@ -33,7 +41,7 @@ internal static class HdrpPasses
         new("ScreenSpaceReflection", "ssr", "Screen-space reflections (SSR)", new[] { FrameSettingsField.SSR, FrameSettingsField.TransparentSSR },
             s => Get<ScreenSpaceReflection>(s)?.enabled.value == true),
         new("ScreenSpaceGlobalIllumination", "ssgi", "Screen-space global illumination (SSGI), including HTraceSSGI", new[] { FrameSettingsField.SSGI },
-            s => Get<GlobalIllumination>(s)?.enable.value == true || Find.All<HTraceSSGI>().Any(c => c.isActiveAndEnabled)),
+            s => Get<GlobalIllumination>(s)?.enable.value == true || Find.All<SsgiEffect>().Any(c => c.isActiveAndEnabled)),
         new("AmbientOcclusion", "ao", "Screen-space ambient occlusion (SSAO), including HTraceAO", new[] { FrameSettingsField.SSAO },
             s => Get<ScreenSpaceAmbientOcclusion>(s)?.intensity.value > 0f || Find.All<HTraceAO>().Any(c => c.isActiveAndEnabled)),
         new("SubsurfaceScattering", "sss", "Skin subsurface scattering (SSS)", new[] { FrameSettingsField.SubsurfaceScattering }, _ => true),
@@ -66,7 +74,7 @@ internal static class HdrpPasses
     private const float RescanSeconds = 10f;
     private static bool _hooked, _rescan;
     private static List<HDAdditionalCameraData> _cameraList = new();
-    private static List<HTraceSSGI> _ssgiList = new();
+    private static List<SsgiEffect> _ssgiList = new();
     private static List<HTraceAO> _aoList = new();
     private static FrameSettingsField[] _fields = Array.Empty<FrameSettingsField>();
     private static float _rescanAt;
@@ -178,7 +186,7 @@ internal static class HdrpPasses
         long started = Stopwatch.GetTimestamp();
         _rescan = false;
         _cameraList = Find.All<HDAdditionalCameraData>();
-        _ssgiList = IsOff("ssgi") ? Find.All<HTraceSSGI>() : new();
+        _ssgiList = IsOff("ssgi") ? Find.All<SsgiEffect>() : new();
         _aoList = IsOff("ao") ? Find.All<HTraceAO>() : new();
         double ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         if (_hooked) Log.Info($"[HDRP] Scene scan took {ms:0.0} ms. Cameras {_cameraList.Count}, SSGI {_ssgiList.Count}, AO {_aoList.Count}");
